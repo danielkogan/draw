@@ -3,6 +3,7 @@
 // Axes: +x = forward (head), +y = up, z = sideways. Ground at y = 0.
 
 import { buildGrid } from './grid.js';
+import { atlasLayout, buildRenderMesh } from './paint.js';
 
 // ---------- SDF primitives ----------
 
@@ -323,10 +324,11 @@ export function buildDino(id, cell = 0.035) {
       }
 
   // Quads across every grid edge with a sign change
-  const idx = [];
+  const idx = [], quadList = [];
   const C = (i, j, k) => cellVert[i + j * cx + k * cx * cy];
   const emit = (a, b, c, d) => {
     if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    quadList.push(a, b, c, d);
     idx.push(a, b, c, a, c, d); // winding fixed below using SDF normals
   };
   for (let k = 1; k < cz; k++)
@@ -380,6 +382,37 @@ export function buildDino(id, cell = 0.035) {
     eyes.push([ex, ey, ez, r], [ex, ey, -ez, r]);
   }
 
-  const indices = positions.length / 3 > 65535 ? new Uint32Array(idx) : new Uint16Array(idx);
-  return { positions, normals, indices, eyes, grid: buildGrid(positions, indices) };
+  // Order quads along a Z-order curve, so quads close on the body are close in
+  // the paint atlas too and a stroke only re-uploads a few rows of it.
+  const Q = quadList.length / 4;
+  const span = Math.max(bmax[0] - bmin[0], bmax[1] - bmin[1], bmax[2] - bmin[2]);
+  const spread = (v) => {
+    v = (v | (v << 16)) & 0x030000ff; v = (v | (v << 8)) & 0x0300f00f;
+    v = (v | (v << 4)) & 0x030c30c3; return (v | (v << 2)) & 0x09249249;
+  };
+  const code = new Uint32Array(Q);
+  for (let q = 0; q < Q; q++) {
+    const k = [0, 1, 2].map((a) => {
+      let s = 0;
+      for (let c = 0; c < 4; c++) s += positions[3 * quadList[4 * q + c] + a];
+      return Math.min(1023, Math.floor(((s / 4 - bmin[a]) / span) * 1024));
+    });
+    code[q] = spread(k[0]) | (spread(k[1]) << 1) | (spread(k[2]) << 2);
+  }
+  const order = Array.from({ length: Q }, (_, q) => q).sort((a, b) => code[a] - code[b]);
+  const quads = new Uint32Array(Q * 4);
+  const tris = new Uint32Array(Q * 6);
+  order.forEach((q, n) => {
+    for (let c = 0; c < 4; c++) quads[4 * n + c] = quadList[4 * q + c];
+    for (let c = 0; c < 6; c++) tris[6 * n + c] = idx[6 * q + c];
+  });
+
+  // tris (and so the grid) keep quad n's triangles at 2n and 2n + 1.
+  const indices = positions.length / 3 > 65535 ? tris : new Uint16Array(tris);
+  const layout = atlasLayout(Q);
+  return {
+    positions, normals, indices, quads, eyes, layout,
+    render: buildRenderMesh(positions, normals, quads, tris, layout),
+    grid: buildGrid(positions, indices),
+  };
 }

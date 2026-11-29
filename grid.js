@@ -1,5 +1,5 @@
-// Uniform grid over a mesh, so painting only has to look at the triangles and
-// vertices near the finger instead of all of them.
+// Uniform grid over a mesh, so painting and picking only have to look at the
+// triangles near the finger instead of all of them.
 
 const CELL = 0.15;
 
@@ -29,9 +29,6 @@ export function buildGrid(P, I) {
   const cy = (y) => Math.floor((y - min[1]) / CELL);
   const cz = (z) => Math.floor((z - min[2]) / CELL);
 
-  const verts = binItems(cells, P.length / 3, (v, add) => {
-    add(cx(P[3 * v]) + cy(P[3 * v + 1]) * nx + cz(P[3 * v + 2]) * nx * ny);
-  });
   // A triangle goes into every cell its bounding box overlaps.
   const tris = binItems(cells, I.length / 3, (t, add) => {
     const a = 3 * I[3 * t], b = 3 * I[3 * t + 1], c = 3 * I[3 * t + 2];
@@ -43,23 +40,24 @@ export function buildGrid(P, I) {
         for (let i = i0; i <= i1; i++) add(i + j * nx + k * nx * ny);
   });
 
-  return { min, n: [nx, ny, nz], vertStart: verts.start, verts: verts.list, triStart: tris.start, tris: tris.list };
+  return { min, n: [nx, ny, nz], triStart: tris.start, tris: tris.list };
 }
 
-export const gridBuffers = (g) => [g.vertStart.buffer, g.verts.buffer, g.triStart.buffer, g.tris.buffer];
+export const gridBuffers = (g) => [g.triStart.buffer, g.tris.buffer];
 
-// Calls visit(v) for every vertex in the cells a sphere overlaps.
-export function forVerticesNear(g, x, y, z, r, visit) {
+// Calls visit(t) for every triangle binned in the cells a sphere overlaps
+// (a triangle can come up more than once).
+export function forTrianglesNear(g, x, y, z, r, visit) {
   const [nx, ny, nz] = g.n;
   const i0 = Math.max(0, Math.floor((x - r - g.min[0]) / CELL)), i1 = Math.min(nx - 1, Math.floor((x + r - g.min[0]) / CELL));
   const j0 = Math.max(0, Math.floor((y - r - g.min[1]) / CELL)), j1 = Math.min(ny - 1, Math.floor((y + r - g.min[1]) / CELL));
   const k0 = Math.max(0, Math.floor((z - r - g.min[2]) / CELL)), k1 = Math.min(nz - 1, Math.floor((z + r - g.min[2]) / CELL));
-  const { vertStart, verts } = g;
+  const { triStart, tris } = g;
   for (let k = k0; k <= k1; k++)
     for (let j = j0; j <= j1; j++)
       for (let i = i0; i <= i1; i++) {
         const c = i + j * nx + k * nx * ny;
-        for (let e = vertStart[c]; e < vertStart[c + 1]; e++) visit(verts[e]);
+        for (let e = triStart[c]; e < triStart[c + 1]; e++) visit(tris[e]);
       }
 }
 
@@ -128,6 +126,7 @@ export function raycastGrid(g, P, I, ox, oy, oz, dx, dy, dz) {
   const l = Math.sqrt(fx * fx + fy * fy + fz * fz) || 1;
   return {
     local: { x: ox + dx * best, y: oy + dy * best, z: oz + dz * best },
+    tri: bestTri,
     face: { a, b, c, normal: { x: fx / l, y: fy / l, z: fz / l } },
   };
 }
