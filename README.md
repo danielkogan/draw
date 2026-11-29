@@ -1,29 +1,38 @@
-# Дино-раскраска
+# Dino Coloring
 
-3D-динозавр, которого можно раскрашивать пальцем, как на интерактивной панели в Naturalis.
+A 3D dinosaur you can paint with your finger, like the interactive panel at Naturalis.
 
-## Запуск
+## Open it
+
+**https://danielkogan.github.io/draw/**
+
+Open the link in Safari on the iPad, then tap Share → Add to Home Screen. It opens full screen like an app and keeps working offline after the first visit.
+
+The site is served by GitHub Pages from the `main` branch, so anything merged into `main` goes live automatically.
+
+## Controls
+
+- drag a finger on the dinosaur to paint; drag on the empty background to rotate; pinch with two fingers to zoom
+- 🖌️ brush (3 sizes), 🪣 fill an area, 🧽 eraser, ✋ rotate without painting
+- ↩️ undo, 🗑️ clear, 📷 save a picture (on iPad, choose "Save Image" to put it in Photos)
+- each dinosaur's coloring is saved in the browser automatically
+
+## How it works
+
+- `dinos.js`: each dinosaur is a signed distance field (SDF) built from smoothly blended ellipsoids and cones. The mesh is built with surface nets.
+- `worker.js`: builds the mesh in the background.
+- `paint.js`: paint is stored in a texture atlas rather than in vertex colors, so strokes can be finer than the mesh. Each quad of the mesh owns a small patch of texels whose borders line up with its neighbours, so there are no seams.
+- `grid.js`: a spatial grid over vertices and triangles, so the brush only checks what is near the finger.
+- `app.js`: the Three.js scene, painting, fill, undo and saving. A frame is drawn only when something changed, and the resolution drops automatically if the frame rate is low.
+- `vendor/`: a local copy of three.js r160, so no CDN is needed. The import in `OrbitControls.js` is changed to a relative path because Safari before 16.4 has no import maps.
+- `sw.js` and `manifest.json`: the service worker that caches files for offline use, and the home-screen app manifest.
+
+## Development
+
+To try changes on the iPad before merging them into `main`, serve the folder from your Mac:
 
 ```bash
 ./serve.sh
 ```
 
-Скрипт напечатает адрес вида `http://192.168.x.x:8000`. Откройте его в Safari на iPad (iPad и Mac должны быть в одной Wi‑Fi сети).
-Если macOS спросит, разрешить ли входящие подключения для `python3`, нажмите «Разрешить».
-
-Совет: в Safari «Поделиться → На экран „Домой“» — откроется во весь экран, как приложение.
-
-## Управление
-
-- палец по динозавру — рисовать; палец по пустому фону — вращать; два пальца — масштаб
-- 🖌️ кисть (3 размера), 🪣 заливка области, 🧽 ластик, ✋ вращение без рисования
-- ↩️ отмена, 🗑️ очистить, 📷 сохранить картинку (на iPad — «Сохранить изображение» в Фото)
-- раскраска каждого динозавра сохраняется в браузере автоматически
-
-## Устройство
-
-- `dinos.js` — динозавры описаны как поля расстояний (SDF) из плавно слитых эллипсоидов и конусов, сетка строится методом surface nets
-- `worker.js` — генерация сетки в фоне
-- `grid.js` — сетка по вершинам и треугольникам, чтобы кисть проверяла только то, что рядом с пальцем
-- `app.js` — сцена Three.js, раскраска по вершинам, заливка, отмена, сохранение; кадр рисуется только когда что-то изменилось, а разрешение само снижается, если кадров мало
-- `vendor/` — локальная копия three.js r160 (интернет на iPad не нужен); импорт в `OrbitControls.js` заменён на относительный путь, потому что import map нет в Safari старше 16.4
+It prints an address like `http://192.168.x.x:8000`. Open it in Safari on the iPad (the iPad and the Mac must be on the same Wi-Fi network). If macOS asks whether to allow incoming connections for `python3`, click Allow.
