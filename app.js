@@ -1,7 +1,8 @@
 import * as THREE from './vendor/three.module.js';
 import { OrbitControls } from './vendor/controls/OrbitControls.js';
 import { DINOS } from './dinos.js';
-import { raycastGrid, forVerticesNear } from './grid.js';
+import { raycastGrid } from './grid.js';
+import * as paint from './paint.js';
 
 const COLORS = [
   '#e53935', '#fb8c00', '#fdd835', '#ffe9a8',
@@ -9,8 +10,13 @@ const COLORS = [
   '#1e5fc8', '#8e24aa', '#f06292', '#795548',
   '#d7b98e', '#9e9e9e', '#222222', '#ffffff',
 ];
-const BASE = new THREE.Color('#fbfaf7');
+const BASE_RGB = hexRGB('#fbfaf7');
 const STORE_KEY = 'dino-paint-v1:';
+
+function hexRGB(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [n >> 16, (n >> 8) & 255, n & 255];
+}
 
 // ---------- scene ----------
 
@@ -50,13 +56,12 @@ scene.add(ground);
 // ---------- state ----------
 
 const state = {
-  color: new THREE.Color(COLORS[0]),
   colorHex: COLORS[0],
   size: 0.15,
   tool: 'brush',
   dino: null, // current entry from cache
 };
-const cache = {}; // id -> { mesh, geom, colors, normals, positions, grid, undo[], adj }
+const cache = {}; // id -> { mesh, geom, texture, paint, positions, normals, quads, grid, undo[] }
 
 // Frames are only drawn when something changed.
 let needsRender = true;
@@ -66,19 +71,38 @@ function sceneChanged() {
   needsRender = true;
 }
 
-// Colors changed for vertices lo..hi; they reach the GPU with the next frame.
-function touchColors(entry, lo = 0, hi = entry.positions.length / 3 - 1) {
-  entry.dirtyLo = Math.min(entry.dirtyLo, lo);
-  entry.dirtyHi = Math.max(entry.dirtyHi, hi);
-  needsRender = true;
-}
-
-function flushColors(entry) {
-  if (entry.dirtyHi < entry.dirtyLo) return;
-  entry.colorAttr.addUpdateRange(entry.dirtyLo * 3, (entry.dirtyHi - entry.dirtyLo + 1) * 3);
-  entry.colorAttr.needsUpdate = true;
-  entry.dirtyLo = Infinity;
-  entry.dirtyHi = -1;
+// Sends the changed rows of the paint atlas to the GPU. three.js (r160) can
+// only re-upload a whole texture, so this calls texSubImage2D itself.
+function flushPaint(entry) {
+  const rows = entry.dirtyRows;
+  const props = renderer.properties.get(entry.texture);
+  if (!props.__webglTexture || props.__version !== entry.texture.version) {
+    rows.fill(0); // not on the GPU yet: the first draw uploads all of it
+    return;
+  }
+  const gl = renderer.getContext();
+  const { W } = entry.layout, K = paint.K;
+  let bound = false;
+  for (let r = 0; r < rows.length; r++) {
+    if (!rows[r]) continue;
+    let end = r;
+    while (end + 1 < rows.length && rows[end + 1]) end++;
+    if (!bound) {
+      renderer.state.bindTexture(gl.TEXTURE_2D, props.__webglTexture);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+      bound = true;
+    }
+    const y0 = r * K, h = (end - r + 1) * K;
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, W, h, gl.RGBA, gl.UNSIGNED_BYTE,
+      entry.paint.subarray(y0 * W * 4, (y0 + h) * W * 4));
+    rows.fill(0, r, end + 1);
+    r = end;
+  }
 }
 
 // ---------- dino loading ----------
@@ -96,23 +120,33 @@ const requestMesh = (id) => new Promise((res) => { pending[id] = res; worker.pos
 const eyeMat = new THREE.MeshStandardMaterial({ color: 0x1b1a18, roughness: 0.25 });
 const shineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 
-function makeEntry(id, data) {
+async function makeEntry(id, data) {
+  const r = data.render;
   const geom = new THREE.BufferGeometry();
-  geom.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
-  geom.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
-  const n = data.positions.length / 3;
-  const colors = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) BASE.toArray(colors, i * 3);
-  const colorAttr = new THREE.BufferAttribute(colors, 3);
-  colorAttr.setUsage(THREE.DynamicDrawUsage);
-  geom.setAttribute('color', colorAttr);
-  geom.setIndex(new THREE.BufferAttribute(data.indices, 1));
+  geom.setAttribute('position', new THREE.BufferAttribute(r.positions, 3));
+  geom.setAttribute('normal', new THREE.BufferAttribute(r.normals, 3));
+  geom.setAttribute('uv', new THREE.BufferAttribute(r.uvs, 2));
+  geom.setIndex(new THREE.BufferAttribute(r.index, 1));
   geom.computeBoundingBox();
   geom.computeBoundingSphere();
 
+  const entry = {
+    id, geom, positions: data.positions, normals: data.normals, indices: data.indices,
+    quads: data.quads, grid: data.grid, layout: data.layout, undo: [],
+  };
+  paint.createPaint(entry, BASE_RGB);
+  const { W, H } = entry.layout;
+  const texture = new THREE.DataTexture(entry.paint, W, H, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.magFilter = texture.minFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false; // mip levels would mix neighbouring patches
+  texture.needsUpdate = true;
+  entry.texture = texture;
+
   const mesh = new THREE.Mesh(geom, new THREE.MeshStandardMaterial({
-    vertexColors: true, roughness: 0.62, metalness: 0,
+    map: texture, roughness: 0.62, metalness: 0,
   }));
+  entry.mesh = mesh;
   mesh.castShadow = true;
   mesh.receiveShadow = true;
 
@@ -125,11 +159,8 @@ function makeEntry(id, data) {
     mesh.add(eye);
   }
 
-  const entry = {
-    id, mesh, geom, colors, colorAttr, positions: data.positions, normals: data.normals, grid: data.grid,
-    undo: [], adj: null, dirtyLo: Infinity, dirtyHi: -1,
-  };
-  loadColors(entry);
+  await loadPaint(entry);
+  entry.dirtyRows.fill(0); // the first draw uploads everything
   return entry;
 }
 
@@ -142,6 +173,7 @@ async function selectDino(id) {
   try { localStorage.setItem(STORE_KEY + 'last', id); } catch {}
   if (state.dino) {
     scene.remove(state.dino.mesh);
+    state.dino.texture.dispose(); // frees GPU memory; uploaded again when shown
     sceneChanged();
   }
   state.dino = null;
@@ -149,7 +181,7 @@ async function selectDino(id) {
   if (!cache[id]) {
     loadingEl.classList.add('show');
     const data = await requestMesh(id);
-    cache[id] = makeEntry(id, data);
+    cache[id] = await makeEntry(id, data);
     loadingEl.classList.remove('show');
   }
   if (token !== loadToken) return;
@@ -211,133 +243,40 @@ function localHit(clientX, clientY) {
   ndc.set(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   const { origin: o, direction: d } = raycaster.ray;
-  return raycastGrid(entry.grid, entry.positions, entry.geom.index.array, o.x, o.y, o.z, d.x, d.y, d.z);
+  const hit = raycastGrid(entry.grid, entry.positions, entry.indices, o.x, o.y, o.z, d.x, d.y, d.z);
+  if (hit) hit.distance = o.distanceTo(hit.local);
+  return hit;
 }
 
-function stamp(entry, p, n, target, radius) {
-  const { positions: P, normals: N, colors: Cc } = entry;
-  const r2 = radius * radius;
-  const tr = target.r, tg = target.g, tb = target.b;
-  const px = p.x, py = p.y, pz = p.z, nx = n.x, ny = n.y, nz = n.z;
-  let lo = Infinity, hi = -1;
-  forVerticesNear(entry.grid, px, py, pz, radius, (v) => {
-    const i = 3 * v;
-    const dx = P[i] - px, dy = P[i + 1] - py, dz = P[i + 2] - pz;
-    const d2 = dx * dx + dy * dy + dz * dz;
-    if (d2 > r2) return;
-    // don't bleed through to the far side of thin parts
-    if (N[i] * nx + N[i + 1] * ny + N[i + 2] * nz < -0.15) return;
-    const t = Math.sqrt(d2) / radius;
-    let w = t < 0.65 ? 1 : 1 - (t - 0.65) / 0.35;
-    w = w * w * (3 - 2 * w);
-    Cc[i] += (tr - Cc[i]) * w;
-    Cc[i + 1] += (tg - Cc[i + 1]) * w;
-    Cc[i + 2] += (tb - Cc[i + 2]) * w;
-    if (v < lo) lo = v;
-    if (v > hi) hi = v;
-  });
-  if (hi >= lo) touchColors(entry, lo, hi);
-}
-
-function pushUndo(entry) {
-  entry.undo.push(entry.colors.slice());
+// Undo keeps what each action overwrote. All dinos share one memory budget;
+// when it runs out, the other dinos' history goes first, then the oldest steps.
+const UNDO_BYTES = 32e6;
+function pushUndo(entry, rec) {
+  entry.undo.push(rec);
   if (entry.undo.length > 30) entry.undo.shift();
-}
-
-function buildAdjacency(entry) {
-  const idx = entry.geom.index.array;
-  const n = entry.positions.length / 3;
-  const deg = new Uint32Array(n + 1);
-  for (let i = 0; i < idx.length; i += 3) { deg[idx[i]] += 2; deg[idx[i + 1]] += 2; deg[idx[i + 2]] += 2; }
-  const start = new Uint32Array(n + 1);
-  for (let i = 0; i < n; i++) start[i + 1] = start[i] + deg[i];
-  const fillPos = start.slice(0, n);
-  const list = new Uint32Array(start[n]);
-  for (let i = 0; i < idx.length; i += 3) {
-    const a = idx[i], b = idx[i + 1], c = idx[i + 2];
-    list[fillPos[a]++] = b; list[fillPos[a]++] = c;
-    list[fillPos[b]++] = a; list[fillPos[b]++] = c;
-    list[fillPos[c]++] = a; list[fillPos[c]++] = b;
-  }
-  return { start, list };
-}
-
-function floodFill(entry, hit, target) {
-  entry.adj ||= buildAdjacency(entry);
-  const { start, list } = entry.adj;
-  const C = entry.colors;
-  const ref = entry.undo[entry.undo.length - 1]; // snapshot taken just before
-  // seed = nearest corner of the hit triangle
-  const P = entry.positions, f = hit.face;
-  let seed = f.a, best = Infinity;
-  for (const v of [f.a, f.b, f.c]) {
-    const d = (P[3 * v] - hit.local.x) ** 2 + (P[3 * v + 1] - hit.local.y) ** 2 + (P[3 * v + 2] - hit.local.z) ** 2;
-    if (d < best) { best = d; seed = v; }
-  }
-  const sr = ref[3 * seed], sg = ref[3 * seed + 1], sb = ref[3 * seed + 2];
-  const tol = 0.035;
-  const seen = new Uint8Array(P.length / 3);
-  const stack = [seed];
-  seen[seed] = 1;
-  while (stack.length) {
-    const v = stack.pop();
-    C[3 * v] = target.r; C[3 * v + 1] = target.g; C[3 * v + 2] = target.b;
-    for (let e = start[v]; e < start[v + 1]; e++) {
-      const u = list[e];
-      if (seen[u]) continue;
-      seen[u] = 1;
-      const dr = ref[3 * u] - sr, dg = ref[3 * u + 1] - sg, db = ref[3 * u + 2] - sb;
-      if (dr * dr + dg * dg + db * db < tol) stack.push(u);
-      else seen[u] = 0;
-    }
-    seen[v] = 2; // filled
-  }
-
-  // Soft brush edges are blends of the seed color and some other color `o`.
-  // Re-blend the two rings around the region with the fill color instead.
-  let ring = [];
-  for (let v = 0; v < seen.length; v++) {
-    if (seen[v] !== 2) continue;
-    for (let e = start[v]; e < start[v + 1]; e++) if (!seen[list[e]]) { seen[list[e]] = 3; ring.push(list[e]); }
-  }
-  for (let pass = 0; pass < 2; pass++) {
-    const next = [];
-    for (const u of ring) {
-      let o = u, od = -1;
-      for (let e = start[u] - 1; e < start[u + 1]; e++) {
-        const q = e < start[u] ? u : list[e];
-        const d = (ref[3 * q] - sr) ** 2 + (ref[3 * q + 1] - sg) ** 2 + (ref[3 * q + 2] - sb) ** 2;
-        if (d > od) { od = d; o = q; }
-        if (pass === 0 && !seen[q]) { seen[q] = 3; next.push(q); }
-      }
-      if (od < 1e-4) continue;
-      const or = ref[3 * o] - sr, og = ref[3 * o + 1] - sg, ob = ref[3 * o + 2] - sb;
-      let w = ((ref[3 * u] - sr) * or + (ref[3 * u + 1] - sg) * og + (ref[3 * u + 2] - sb) * ob) / od;
-      if (w >= 0.97) continue;
-      w = Math.max(0, w);
-      C[3 * u] = target.r + w * (ref[3 * o] - target.r);
-      C[3 * u + 1] = target.g + w * (ref[3 * o + 1] - target.g);
-      C[3 * u + 2] = target.b + w * (ref[3 * o + 2] - target.b);
-    }
-    ring = next;
-  }
-  touchColors(entry);
+  const entries = Object.values(cache).filter((e) => e !== entry).concat(entry);
+  let total = 0;
+  for (const e of entries) for (const r of e.undo) total += r.size;
+  for (const e of entries)
+    while (total > UNDO_BYTES && e.undo.length > (e === entry ? 1 : 0)) total -= e.undo.shift().size;
 }
 
 // stroke handling
-let stroke = null; // { id, lastX, lastY, entry }
+let stroke = null; // { id, lastX, lastY, entry, rec, target, step }
 
 function paintAt(x, y) {
   const hit = localHit(x, y);
   if (!hit) return;
-  const target = state.tool === 'eraser' ? BASE : state.color;
-  stamp(stroke.entry, hit.local, hit.face.normal, target, state.size);
+  if (paint.stamp(stroke.entry, hit.local, hit.face.normal, stroke.target, state.size, stroke.rec)) needsRender = true;
+  // Stamps a quarter of the brush apart look continuous; closer is wasted work.
+  const pxPerUnit = canvas.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * hit.distance);
+  stroke.step = Math.min(12, Math.max(2, 0.25 * state.size * pxPerUnit));
 }
 
 function paintTo(x, y) {
   const dx = x - stroke.lastX, dy = y - stroke.lastY;
   const dist = Math.hypot(dx, dy);
-  const steps = Math.max(1, Math.ceil(dist / 5));
+  const steps = Math.max(1, Math.ceil(dist / stroke.step));
   for (let s = 1; s <= steps; s++) paintAt(stroke.lastX + (dx * s) / steps, stroke.lastY + (dy * s) / steps);
   stroke.lastX = x;
   stroke.lastY = y;
@@ -352,14 +291,19 @@ canvas.addEventListener('pointerdown', (e) => {
   e.stopImmediatePropagation();
   e.preventDefault();
   const entry = state.dino;
-  pushUndo(entry);
   if (state.tool === 'fill') {
-    floodFill(entry, hit, state.color);
-    saveColorsSoon(entry);
+    const rec = paint.fullRecord(entry);
+    paint.floodFill(entry, paint.nearestTexel(entry, hit.tri >> 1, hit.local), hexRGB(state.colorHex), rec.bytes);
+    pushUndo(entry, rec);
+    needsRender = true;
+    savePaintSoon(entry);
     return;
   }
   canvas.setPointerCapture(e.pointerId);
-  stroke = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY, entry };
+  stroke = {
+    id: e.pointerId, lastX: e.clientX, lastY: e.clientY, entry, step: 5,
+    rec: paint.beginRecord(entry), target: state.tool === 'eraser' ? BASE_RGB : hexRGB(state.colorHex),
+  };
   paintAt(e.clientX, e.clientY);
 });
 
@@ -373,7 +317,11 @@ canvas.addEventListener('pointermove', (e) => {
 function endStroke(e) {
   if (!stroke || e.pointerId !== stroke.id) return;
   e.stopImmediatePropagation();
-  saveColorsSoon(stroke.entry);
+  const rec = paint.endRecord(stroke.rec);
+  if (rec) {
+    pushUndo(stroke.entry, rec);
+    savePaintSoon(stroke.entry);
+  }
   stroke = null;
 }
 canvas.addEventListener('pointerup', endStroke);
@@ -387,27 +335,55 @@ controls.rotateSpeed = 0.9;
 
 // ---------- persistence ----------
 
+// Paintings go to IndexedDB (they are a few MB each, too big for localStorage).
+const db = new Promise((resolve) => {
+  try {
+    const req = indexedDB.open('dino-paint', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('paint');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  } catch { resolve(null); }
+});
+
+async function dbCall(mode, fn) {
+  const d = await db;
+  if (!d) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = d.transaction('paint', mode);
+      const req = fn(tx.objectStore('paint'));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onerror = tx.onabort = () => resolve(null);
+    } catch { resolve(null); }
+  });
+}
+
 const saveTimers = {};
-function saveColorsSoon(entry) {
+function savePaintSoon(entry) {
   clearTimeout(saveTimers[entry.id]);
-  saveTimers[entry.id] = setTimeout(() => saveColors(entry), 600);
+  saveTimers[entry.id] = setTimeout(() => savePaint(entry), 600);
 }
-function saveColors(entry) {
-  const c = entry.colors;
-  const bytes = new Uint8Array(c.length);
-  for (let i = 0; i < c.length; i++) bytes[i] = Math.round(Math.min(1, Math.max(0, c[i])) * 255);
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  try { localStorage.setItem(STORE_KEY + entry.id, btoa(s)); } catch {}
+async function savePaint(entry) {
+  const { W, H, Q } = entry.layout;
+  const key = await dbCall('readwrite', (s) => s.put({ W, H, Q, rgb: paint.packRGB(entry) }, entry.id));
+  // the old vertex-color save is no longer needed once this one is stored
+  if (key) try { localStorage.removeItem(STORE_KEY + entry.id); } catch {}
 }
-function loadColors(entry) {
+async function loadPaint(entry) {
+  const { W, H, Q } = entry.layout;
+  const saved = await dbCall('readonly', (s) => s.get(entry.id));
+  if (saved && saved.W === W && saved.H === H && saved.Q === Q && paint.unpackRGB(entry, saved.rgb)) return;
+
+  // Saved before paint moved into a texture: one linear rgb byte triple per vertex.
   let s;
   try { s = localStorage.getItem(STORE_KEY + entry.id); } catch {}
   if (!s) return;
   const bin = atob(s);
-  if (bin.length !== entry.colors.length) return;
-  for (let i = 0; i < bin.length; i++) entry.colors[i] = bin.charCodeAt(i) / 255;
-  entry.colorAttr.needsUpdate = true;
+  if (bin.length !== entry.positions.length) return;
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  paint.bakeVertexColors(entry, bytes);
+  savePaint(entry);
 }
 
 // ---------- UI ----------
@@ -424,7 +400,6 @@ for (const [id, def] of Object.entries(DINOS)) {
 const swatches = document.getElementById('swatches');
 function setColor(hex, el) {
   state.colorHex = hex;
-  state.color.set(hex);
   document.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('on', s === el));
   document.documentElement.style.setProperty('--brush', hex);
   if (state.tool === 'eraser' || state.tool === 'rotate') setTool('brush');
@@ -460,19 +435,19 @@ document.querySelectorAll('#sizes button').forEach((b) => {
 
 document.getElementById('undo').onclick = () => {
   const entry = state.dino;
-  if (!entry || !entry.undo.length) return;
-  entry.colors.set(entry.undo.pop());
-  touchColors(entry);
-  saveColorsSoon(entry);
+  if (!entry || !entry.undo.length || stroke) return;
+  paint.restore(entry, entry.undo.pop());
+  needsRender = true;
+  savePaintSoon(entry);
 };
 
 document.getElementById('clear').onclick = () => {
   const entry = state.dino;
-  if (!entry) return;
-  pushUndo(entry);
-  for (let i = 0; i < entry.colors.length; i += 3) BASE.toArray(entry.colors, i);
-  touchColors(entry);
-  saveColorsSoon(entry);
+  if (!entry || stroke) return;
+  pushUndo(entry, paint.fullRecord(entry));
+  paint.fillAll(entry, BASE_RGB);
+  needsRender = true;
+  savePaintSoon(entry);
 };
 
 document.getElementById('save').onclick = async () => {
@@ -525,7 +500,7 @@ function watchFrameRate(now) {
 }
 
 function draw() {
-  if (state.dino) flushColors(state.dino);
+  if (state.dino) flushPaint(state.dino);
   renderer.render(scene, camera);
 }
 
