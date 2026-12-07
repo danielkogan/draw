@@ -15,9 +15,9 @@ import * as THREE from './vendor/three.module.js';
 export const PATTERNS = ['zebra', 'sand', 'rainbow'];
 
 // Scales per unit of length; the dinos are about 5-7 units long.
-const SCALE_DENSITY = 22;
+const SCALE_DENSITY = 18;
 // How high a scale stands above the grooves between them, in units.
-const SCALE_HEIGHT = 0.014;
+const SCALE_HEIGHT = 0.006;
 
 const PARS_VERTEX = /* glsl */ `
 varying vec3 vObj;
@@ -108,14 +108,15 @@ const COLOR_FRAGMENT = /* glsl */ `
   {
     vec3 x = vObj * ${SCALE_DENSITY.toFixed(1)};
     // Scales smaller than a few pixels would only flicker, so they fade out.
-    float fade = 1.0 - smoothstep(0.25, 0.6, length(fwidth(x)));
+    float fade = 1.0 - smoothstep(0.15, 0.45, length(fwidth(x)));
     if (fade > 0.0) {
       vec3 c = scaleCells(x);
       // 0 at a scale's center, 1 on the groove halfway to the next one
       float r = clamp(2.0 * c.x / (c.x + c.y), 0.0, 1.0);
-      // each scale a round bead, like the granular skin of big reptiles
-      scaleH = fade * sqrt(1.0 - r * r);
-      scaleShade = 1.0 - fade * (0.32 * smoothstep(0.7, 1.0, r) + 0.12 * c.z);
+      // each scale a low plate with a rounded edge: lit evenly on top, so the
+      // skin reads as calm texture rather than gravel
+      scaleH = fade * (1.0 - smoothstep(0.55, 1.0, r));
+      scaleShade = 1.0 - fade * (0.16 * smoothstep(0.8, 1.0, r) + 0.05 * c.z);
     }
   }
   float pix = length(fwidth(vObj));
