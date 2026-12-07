@@ -29,6 +29,20 @@ export function atlasLayout(Q) {
   return { PR, W: PR * K, H: Math.ceil(Q / PR) * K, Q };
 }
 
+// Quad n of the mesh is triangles 2n (a,b,c) and 2n + 1 (a,c,d), each maybe
+// flipped to face outward (a stays first); reads a,b,c,d back from them.
+export function quadsFromTris(tris) {
+  const Q = tris.length / 6, quads = new Uint32Array(Q * 4);
+  for (let q = 0; q < Q; q++) {
+    const t = 6 * q, a = tris[t], d1 = tris[t + 4], d2 = tris[t + 5];
+    // c is on both triangles, b only on the first, d only on the second
+    const firstIsC = tris[t + 1] === d1 || tris[t + 1] === d2;
+    const c = firstIsC ? tris[t + 1] : tris[t + 2], b = firstIsC ? tris[t + 2] : tris[t + 1];
+    quads[4 * q] = a; quads[4 * q + 1] = b; quads[4 * q + 2] = c; quads[4 * q + 3] = d1 === c ? d2 : d1;
+  }
+  return quads;
+}
+
 // Mesh for drawing: every quad gets 4 vertices of its own, for its own uvs.
 // quads: a,b,c,d per quad; tris: its two triangles (a,b,c)(a,c,d), possibly flipped.
 export function buildRenderMesh(P, N, quads, tris, { PR, W, H, Q }) {
@@ -55,57 +69,88 @@ export function buildRenderMesh(P, N, quads, tris, { PR, W, H, Q }) {
 
 // ---------- painting state ----------
 
+// entry.paint: the color atlas, sRGB bytes (alpha unused).
+// entry.pattern: how much of each pattern covers a texel (see skin.js), made
+// only once a pattern is painted, as most paintings never use one. Colors
+// under a pattern are premultiplied: a texel fully covered by a pattern is
+// black in entry.paint.
 export function createPaint(entry, base) {
   const { W, H, Q } = entry.layout;
   const data = new Uint8Array(W * H * 4);
   for (let i = 0; i < data.length; i += 4) { data[i] = base[0]; data[i + 1] = base[1]; data[i + 2] = base[2]; data[i + 3] = 255; }
   entry.paint = data;
   entry.quadMark = new Uint32Array(Q);
+  entry.recordMark = new Uint32Array(Q); // the last record each quad was saved to
   entry.markId = 0;
   entry.dirtyRows = new Uint8Array(H / K); // one flag per row of patches
   entry.twins = null;
+  entry.pattern = null;
+}
+
+// Returns true if the pattern atlas was just made.
+export function ensurePattern(entry) {
+  if (entry.pattern) return false;
+  entry.pattern = new Uint8Array(entry.paint.length);
+  return true;
 }
 
 const markRows = (entry) => entry.dirtyRows.fill(1);
 
 // ---------- undo records: the patches a stroke touched, before it touched them ----------
 
+// A record made while the dino had no pattern atlas yet has no pattern
+// bytes: restoring it clears the patterns it covers.
 export function beginRecord(entry) {
-  return { kind: 'patches', id: ++entry.markId, ids: [], bytes: new Uint8Array(PATCH * 64), size: 0 };
+  return {
+    kind: 'patches', id: ++entry.markId, ids: [], size: 0,
+    bytes: new Uint8Array(PATCH * 64), pattern: entry.pattern ? new Uint8Array(PATCH * 64) : null,
+  };
 }
 
-function recordPatch(entry, rec, q) {
-  const { W, PR } = entry.layout, data = entry.paint;
-  if (rec.ids.length * PATCH === rec.bytes.length) {
-    const grown = new Uint8Array(rec.bytes.length * 2);
-    grown.set(rec.bytes);
-    rec.bytes = grown;
-  }
-  let off = rec.ids.length * PATCH;
-  rec.ids.push(q);
+const grow = (a) => { const g = new Uint8Array(a.length * 2); g.set(a); return g; };
+
+function copyPatch(src, dst, off, q, { W, PR }) {
   const x0 = (q % PR) * K, y0 = Math.floor(q / PR) * K;
   for (let j = 0; j < K; j++, off += K * 4) {
     const s = ((y0 + j) * W + x0) * 4;
-    rec.bytes.set(data.subarray(s, s + K * 4), off);
+    dst.set(src.subarray(s, s + K * 4), off);
   }
+}
+
+// Saves patch q as it is before rec's action first touches it. Later stamps
+// of the same stroke find it saved already.
+function recordPatch(entry, rec, q) {
+  if (entry.recordMark[q] === rec.id) return;
+  entry.recordMark[q] = rec.id;
+  if (rec.ids.length * PATCH === rec.bytes.length) {
+    rec.bytes = grow(rec.bytes);
+    if (rec.pattern) rec.pattern = grow(rec.pattern);
+  }
+  const off = rec.ids.length * PATCH;
+  rec.ids.push(q);
+  copyPatch(entry.paint, rec.bytes, off, q, entry.layout);
+  if (rec.pattern) copyPatch(entry.pattern, rec.pattern, off, q, entry.layout);
 }
 
 export function endRecord(rec) {
   if (!rec.ids.length) return null;
-  rec.bytes = rec.bytes.slice(0, rec.ids.length * PATCH);
-  rec.size = rec.bytes.length;
+  const n = rec.ids.length * PATCH;
+  rec.bytes = rec.bytes.slice(0, n);
+  if (rec.pattern) rec.pattern = rec.pattern.slice(0, n);
+  rec.size = 2 * n;
   return rec;
 }
 
 export function fullRecord(entry) {
-  const bytes = entry.paint.slice();
-  return { kind: 'full', bytes, size: bytes.length };
+  const bytes = entry.paint.slice(), pattern = entry.pattern ? entry.pattern.slice() : null;
+  return { kind: 'full', bytes, pattern, size: bytes.length * (pattern ? 2 : 1) };
 }
 
 export function restore(entry, rec) {
-  const data = entry.paint;
+  const data = entry.paint, pat = entry.pattern;
   if (rec.kind === 'full') {
     data.set(rec.bytes);
+    if (pat) rec.pattern ? pat.set(rec.pattern) : pat.fill(0);
     markRows(entry);
     return;
   }
@@ -114,7 +159,11 @@ export function restore(entry, rec) {
     const q = rec.ids[n];
     const x0 = (q % PR) * K, y0 = Math.floor(q / PR) * K;
     let off = n * PATCH;
-    for (let j = 0; j < K; j++, off += K * 4) data.set(rec.bytes.subarray(off, off + K * 4), ((y0 + j) * W + x0) * 4);
+    for (let j = 0; j < K; j++, off += K * 4) {
+      const t = ((y0 + j) * W + x0) * 4;
+      data.set(rec.bytes.subarray(off, off + K * 4), t);
+      if (pat) rec.pattern ? pat.set(rec.pattern.subarray(off, off + K * 4), t) : pat.fill(0, t, t + K * 4);
+    }
     entry.dirtyRows[y0 / K] = 1;
   }
 }
@@ -123,14 +172,26 @@ export function restore(entry, rec) {
 
 const dist2 = (P, u, v) => (P[u] - P[v]) ** 2 + (P[u + 1] - P[v + 1]) ** 2 + (P[u + 2] - P[v + 2]) ** 2;
 
-// Paints a soft-edged disc of `radius` around p; target is [r,g,b] in sRGB bytes.
-export function stamp(entry, p, n, target, radius, rec) {
-  const { positions: P, normals: N, quads, paint: data, quadMark: mark } = entry;
+// A fixed random number for each little cube of space. Where a spray thins
+// out at its edge, only texels whose number is below its density get paint,
+// so the edge comes out dotted like a real spray can's. Texels on the same
+// point of two patches get the same number, so the dots have no seams.
+const SPECK = 0.012;
+function speckle(x, y, z) {
+  const h = Math.sin(Math.floor(x / SPECK) * 12.9898 + Math.floor(y / SPECK) * 78.233 + Math.floor(z / SPECK) * 37.719) * 43758.5453;
+  return h - Math.floor(h);
+}
+
+// Paints a disc of `radius` around p, blending toward `target` by up to
+// `alpha`: [r,g,b] in sRGB bytes, then the amount of each pattern (0-255).
+// A spray has a dotted edge; otherwise the edge is soft.
+export function stamp(entry, p, n, target, radius, rec, alpha = 1, spray = false) {
+  const { positions: P, normals: N, quads, paint: data, pattern: pat, quadMark: mark } = entry;
   const { PR, W } = entry.layout;
   const id = ++entry.markId;
   const band = Math.max(0.018, radius * 0.12), core = radius - band; // soft edge, ~2-4 texels
   const r2 = radius * radius;
-  const [tr, tg, tb] = target;
+  const [tr, tg, tb, tz, ts, trb] = target;
   const px = p.x, py = p.y, pz = p.z, nx = n.x, ny = n.y, nz = n.z;
   let painted = false;
   forTrianglesNear(entry.grid, px, py, pz, radius, (tri) => {
@@ -162,8 +223,16 @@ export function stamp(entry, p, n, target, radius, rec) {
           + (wa * N[a + 2] + wb * N[b + 2] + wc * N[c + 2] + wd * N[d + 2]) * nz;
         if (dot < -0.15) continue;
         const dist = Math.sqrt(d2);
-        let w = dist <= core ? 1 : (radius - dist) / band;
-        w = w * w * (3 - 2 * w);
+        let w;
+        if (spray) {
+          const t = dist / radius, density = t < 0.45 ? 1 : 1 - (t - 0.45) / 0.55;
+          w = Math.min(1, Math.max(0, (density - 0.9 * speckle(dx + px, dy + py, dz + pz)) / 0.1));
+          if (w <= 0) continue;
+        } else {
+          w = dist <= core ? 1 : (radius - dist) / band;
+          w = w * w * (3 - 2 * w);
+        }
+        w *= alpha;
         if (!touched) {
           touched = true;
           if (rec) recordPatch(entry, rec, q);
@@ -171,6 +240,11 @@ export function stamp(entry, p, n, target, radius, rec) {
         data[ti] = (data[ti] + (tr - data[ti]) * w + 0.5) | 0;
         data[ti + 1] = (data[ti + 1] + (tg - data[ti + 1]) * w + 0.5) | 0;
         data[ti + 2] = (data[ti + 2] + (tb - data[ti + 2]) * w + 0.5) | 0;
+        if (pat) {
+          pat[ti] = (pat[ti] + (tz - pat[ti]) * w + 0.5) | 0;
+          pat[ti + 1] = (pat[ti + 1] + (ts - pat[ti + 1]) * w + 0.5) | 0;
+          pat[ti + 2] = (pat[ti + 2] + (trb - pat[ti + 2]) * w + 0.5) | 0;
+        }
       }
     }
     if (touched) {
@@ -257,15 +331,20 @@ export function nearestTexel(entry, q, p) {
   return (Math.floor(q / PR) * K + Math.floor(bi / K)) * W + (q % PR) * K + (bi % K);
 }
 
-// ref: the paint just before the fill (also kept as the undo record).
-export function floodFill(entry, seed, target, ref) {
+// ref, refPattern: the paint just before the fill (also kept as the undo
+// record); refPattern is null if the dino had no patterns then.
+// target: [r,g,b] then the pattern amounts, as for stamp.
+export function floodFill(entry, seed, target, ref, refPattern) {
   entry.twins ||= buildTwins(entry);
   const { twins, layout: { W, H } } = entry;
-  const C = entry.paint;
-  const tr = target[0], tg = target[1], tb = target[2];
+  const C = entry.paint, PT = entry.pattern;
+  // the 6 paint numbers of texel u before the fill
+  const old = (u, k) => (k < 3 ? ref[4 * u + k] : refPattern ? refPattern[4 * u + k - 3] : 0);
+  const S = PT ? 6 : 3;
+  const set = (u, k, v) => { if (k < 3) C[4 * u + k] = v; else PT[4 * u + k - 3] = v; };
   const nb = new Int32Array(32);
-  const s4 = 4 * seed;
-  const sr = ref[s4], sg = ref[s4 + 1], sb = ref[s4 + 2];
+  const sp = [0, 1, 2, 3, 4, 5].map((k) => old(seed, k));
+  const d2 = (u) => { let d = 0; for (let k = 0; k < S; k++) d += (old(u, k) - sp[k]) ** 2; return d; };
   const tol = 0.035 * 255 * 255;
   const seen = new Uint8Array(W * H);
   // breadth first: the queue ends up holding every filled texel
@@ -276,20 +355,19 @@ export function floodFill(entry, seed, target, ref) {
   seen[seed] = 1;
   while (head < tail) {
     const v = queue[head++];
-    C[4 * v] = tr; C[4 * v + 1] = tg; C[4 * v + 2] = tb;
+    for (let k = 0; k < S; k++) set(v, k, target[k]);
     const n = neighbours(v, W, twins, nb);
     for (let e = 0; e < n; e++) {
       const u = nb[e];
       if (seen[u]) continue;
-      const dr = ref[4 * u] - sr, dg = ref[4 * u + 1] - sg, db = ref[4 * u + 2] - sb;
-      if (dr * dr + dg * dg + db * db < tol) { seen[u] = 1; queue[tail++] = u; }
+      if (d2(u) < tol) { seen[u] = 1; queue[tail++] = u; }
       else { seen[u] = 3; ring.push(u); }
     }
     seen[v] = 2; // filled
   }
 
-  // Soft brush edges are blends of the seed color and some other color `o`.
-  // Re-blend the rings around the region with the fill color instead.
+  // Soft brush edges are blends of the seed paint and some other paint `o`.
+  // Re-blend the rings around the region with the fill paint instead.
   const PASSES = 6; // a soft edge is up to ~6 texels wide
   for (let pass = 0; pass < PASSES && ring.length; pass++) {
     const next = [];
@@ -298,18 +376,17 @@ export function floodFill(entry, seed, target, ref) {
       let o = u, od = -1;
       for (let e = -1; e < n; e++) {
         const q = e < 0 ? u : nb[e];
-        const d = (ref[4 * q] - sr) ** 2 + (ref[4 * q + 1] - sg) ** 2 + (ref[4 * q + 2] - sb) ** 2;
+        const d = d2(q);
         if (d > od) { od = d; o = q; }
         if (pass < PASSES - 1 && !seen[q]) { seen[q] = 3; next.push(q); }
       }
       if (od < 1e-4 * 255 * 255) continue;
-      const or = ref[4 * o] - sr, og = ref[4 * o + 1] - sg, ob = ref[4 * o + 2] - sb;
-      let w = ((ref[4 * u] - sr) * or + (ref[4 * u + 1] - sg) * og + (ref[4 * u + 2] - sb) * ob) / od;
+      let w = 0;
+      for (let k = 0; k < S; k++) w += (old(u, k) - sp[k]) * (old(o, k) - sp[k]);
+      w /= od;
       if (w >= 0.97) continue;
       w = Math.max(0, w);
-      C[4 * u] = (tr + w * (ref[4 * o] - tr) + 0.5) | 0;
-      C[4 * u + 1] = (tg + w * (ref[4 * o + 1] - tg) + 0.5) | 0;
-      C[4 * u + 2] = (tb + w * (ref[4 * o + 2] - tb) + 0.5) | 0;
+      for (let k = 0; k < S; k++) set(u, k, (target[k] + w * (old(o, k) - target[k]) + 0.5) | 0);
     }
     ring = next;
   }
@@ -319,19 +396,21 @@ export function floodFill(entry, seed, target, ref) {
 export function fillAll(entry, color) {
   const C = entry.paint;
   for (let i = 0; i < C.length; i += 4) { C[i] = color[0]; C[i + 1] = color[1]; C[i + 2] = color[2]; }
+  entry.pattern?.fill(0);
   markRows(entry);
 }
 
 // ---------- saving ----------
 
-export function packRGB(entry) {
-  const C = entry.paint, out = new Uint8Array((C.length / 4) * 3);
+// data: entry.paint or entry.pattern
+export function packRGB(data) {
+  const C = data, out = new Uint8Array((C.length / 4) * 3);
   for (let i = 0, o = 0; i < C.length; i += 4, o += 3) { out[o] = C[i]; out[o + 1] = C[i + 1]; out[o + 2] = C[i + 2]; }
   return out;
 }
 
-export function unpackRGB(entry, rgb) {
-  const C = entry.paint;
+export function unpackRGB(entry, data, rgb) {
+  const C = data;
   if (rgb.length * 4 !== C.length * 3) return false;
   for (let i = 0, o = 0; i < C.length; i += 4, o += 3) { C[i] = rgb[o]; C[i + 1] = rgb[o + 1]; C[i + 2] = rgb[o + 2]; }
   markRows(entry);

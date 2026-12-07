@@ -3,14 +3,18 @@ import { OrbitControls } from './vendor/controls/OrbitControls.js';
 import { DINOS } from './dinos.js';
 import { raycastGrid } from './grid.js';
 import * as paint from './paint.js';
+import { makeSkinMaterial, PATTERNS } from './skin.js';
 
 const COLORS = [
-  '#e53935', '#fb8c00', '#fdd835', '#ffe9a8',
-  '#7cb342', '#2e7d32', '#00897b', '#29b6f6',
-  '#1e5fc8', '#8e24aa', '#f06292', '#795548',
-  '#d7b98e', '#9e9e9e', '#222222', '#ffffff',
+  '#e53935', '#fb8c00', '#fdd835',
+  '#7cb342', '#2e7d32', '#00897b',
+  '#29b6f6', '#1e5fc8', '#8e24aa',
+  '#f06292', '#ffe9a8', '#795548',
+  '#9e9e9e', '#222222', '#ffffff',
 ];
 const BASE_RGB = hexRGB('#fbfaf7');
+// What the brush sprays: [r,g,b] in sRGB bytes, then how much of each pattern.
+const ERASER = [...BASE_RGB, 0, 0, 0];
 const STORE_KEY = 'dino-paint-v1:';
 
 function hexRGB(hex) {
@@ -56,12 +60,12 @@ scene.add(ground);
 // ---------- state ----------
 
 const state = {
-  colorHex: COLORS[0],
+  target: [0, 0, 0, 0, 0, 0], // set with the color or pattern
   size: 0.15,
   tool: 'brush',
   dino: null, // current entry from cache
 };
-const cache = {}; // id -> { mesh, geom, texture, paint, positions, normals, quads, grid, undo[] }
+const cache = {}; // id -> { mesh, geom, texture, patternTexture, paint, pattern, positions, normals, quads, grid, undo[] }
 
 // Frames are only drawn when something changed.
 let needsRender = true;
@@ -71,38 +75,56 @@ function sceneChanged() {
   needsRender = true;
 }
 
-// Sends the changed rows of the paint atlas to the GPU. three.js (r160) can
+// Sends the changed rows of the paint atlases to the GPU. three.js (r160) can
 // only re-upload a whole texture, so this calls texSubImage2D itself.
 function flushPaint(entry) {
   const rows = entry.dirtyRows;
-  const props = renderer.properties.get(entry.texture);
-  if (!props.__webglTexture || props.__version !== entry.texture.version) {
-    rows.fill(0); // not on the GPU yet: the first draw uploads all of it
-    return;
-  }
   const gl = renderer.getContext();
   const { W } = entry.layout, K = paint.K;
-  let bound = false;
-  for (let r = 0; r < rows.length; r++) {
-    if (!rows[r]) continue;
-    let end = r;
-    while (end + 1 < rows.length && rows[end + 1]) end++;
-    if (!bound) {
-      renderer.state.bindTexture(gl.TEXTURE_2D, props.__webglTexture);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-      gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
-      gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
-      gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
-      bound = true;
+  for (const [texture, data] of [[entry.texture, entry.paint], [entry.patternTexture, entry.pattern]]) {
+    if (!texture) continue;
+    const props = renderer.properties.get(texture);
+    // not on the GPU yet: the next draw uploads all of it
+    if (!props.__webglTexture || props.__version !== texture.version) continue;
+    let bound = false;
+    for (let r = 0; r < rows.length; r++) {
+      if (!rows[r]) continue;
+      let end = r;
+      while (end + 1 < rows.length && rows[end + 1]) end++;
+      if (!bound) {
+        renderer.state.bindTexture(gl.TEXTURE_2D, props.__webglTexture);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+        gl.pixelStorei(gl.UNPACK_ROW_LENGTH, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_PIXELS, 0);
+        gl.pixelStorei(gl.UNPACK_SKIP_ROWS, 0);
+        bound = true;
+      }
+      const y0 = r * K, h = (end - r + 1) * K;
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, W, h, gl.RGBA, gl.UNSIGNED_BYTE,
+        data.subarray(y0 * W * 4, (y0 + h) * W * 4));
+      r = end;
     }
-    const y0 = r * K, h = (end - r + 1) * K;
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, W, h, gl.RGBA, gl.UNSIGNED_BYTE,
-      entry.paint.subarray(y0 * W * 4, (y0 + h) * W * 4));
-    rows.fill(0, r, end + 1);
-    r = end;
   }
+  rows.fill(0);
+}
+
+function atlasTexture(entry, data, colorSpace) {
+  const { W, H } = entry.layout;
+  const texture = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.colorSpace = colorSpace;
+  texture.magFilter = texture.minFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false; // mip levels would mix neighbouring patches
+  texture.needsUpdate = true;
+  return texture;
+}
+
+// Gives the dino its pattern atlas the first time a pattern is painted on it.
+function ensurePattern(entry) {
+  if (!paint.ensurePattern(entry)) return;
+  entry.patternTexture = atlasTexture(entry, entry.pattern, THREE.NoColorSpace);
+  entry.setPatternMap(entry.patternTexture);
 }
 
 // ---------- dino loading ----------
@@ -115,7 +137,7 @@ worker.onmessage = (e) => {
   pending[e.data.id]?.(e.data);
   delete pending[e.data.id];
 };
-const requestMesh = (id) => new Promise((res) => { pending[id] = res; worker.postMessage({ id }); });
+const requestMesh = (id, oldCount) => new Promise((res) => { pending[id] = res; worker.postMessage({ id, oldCount }); });
 
 const eyeMat = new THREE.MeshStandardMaterial({ color: 0x1b1a18, roughness: 0.25 });
 const shineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -135,17 +157,11 @@ async function makeEntry(id, data) {
     quads: data.quads, grid: data.grid, layout: data.layout, undo: [],
   };
   paint.createPaint(entry, BASE_RGB);
-  const { W, H } = entry.layout;
-  const texture = new THREE.DataTexture(entry.paint, W, H, THREE.RGBAFormat, THREE.UnsignedByteType);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = texture.minFilter = THREE.LinearFilter;
-  texture.generateMipmaps = false; // mip levels would mix neighbouring patches
-  texture.needsUpdate = true;
-  entry.texture = texture;
+  entry.texture = atlasTexture(entry, entry.paint, THREE.SRGBColorSpace);
+  const skin = makeSkinMaterial(entry.texture);
+  entry.setPatternMap = skin.setPatternMap;
 
-  const mesh = new THREE.Mesh(geom, new THREE.MeshStandardMaterial({
-    map: texture, roughness: 0.62, metalness: 0,
-  }));
+  const mesh = new THREE.Mesh(geom, skin.material);
   entry.mesh = mesh;
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -159,7 +175,7 @@ async function makeEntry(id, data) {
     mesh.add(eye);
   }
 
-  await loadPaint(entry);
+  await loadPaint(entry, data.remap);
   entry.dirtyRows.fill(0); // the first draw uploads everything
   return entry;
 }
@@ -174,13 +190,14 @@ async function selectDino(id) {
   if (state.dino) {
     scene.remove(state.dino.mesh);
     state.dino.texture.dispose(); // frees GPU memory; uploaded again when shown
+    state.dino.patternTexture?.dispose();
     sceneChanged();
   }
   state.dino = null;
 
   if (!cache[id]) {
     loadingEl.classList.add('show');
-    const data = await requestMesh(id);
+    const data = await requestMesh(id, oldVertexColors(id).length / 3);
     cache[id] = await makeEntry(id, data);
     loadingEl.classList.remove('show');
   }
@@ -262,12 +279,18 @@ function pushUndo(entry, rec) {
 }
 
 // stroke handling
-let stroke = null; // { id, lastX, lastY, entry, rec, target, step }
+let stroke = null; // { id, lastX, lastY, lastTime, entry, rec, target, spray, step }
 
-function paintAt(x, y) {
+// The brush is a spray can: each puff adds some paint, and holding the finger
+// still keeps spraying. The first puff is stronger so a tap shows.
+const PUFF = 0.35, FIRST_PUFF = 0.6, PUFF_EVERY = 35; // ms
+
+function paintAt(x, y, alpha = PUFF) {
+  stroke.lastTime = performance.now();
   const hit = localHit(x, y);
   if (!hit) return;
-  if (paint.stamp(stroke.entry, hit.local, hit.face.normal, stroke.target, state.size, stroke.rec)) needsRender = true;
+  const a = stroke.spray ? alpha : 1;
+  if (paint.stamp(stroke.entry, hit.local, hit.face.normal, stroke.target, state.size, stroke.rec, a, stroke.spray)) needsRender = true;
   // Stamps a quarter of the brush apart look continuous; closer is wasted work.
   const pxPerUnit = canvas.clientHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * hit.distance);
   stroke.step = Math.min(12, Math.max(2, 0.25 * state.size * pxPerUnit));
@@ -291,9 +314,11 @@ canvas.addEventListener('pointerdown', (e) => {
   e.stopImmediatePropagation();
   e.preventDefault();
   const entry = state.dino;
+  const target = state.tool === 'eraser' ? ERASER : state.target;
+  if (target[3] || target[4] || target[5]) ensurePattern(entry);
   if (state.tool === 'fill') {
     const rec = paint.fullRecord(entry);
-    paint.floodFill(entry, paint.nearestTexel(entry, hit.tri >> 1, hit.local), hexRGB(state.colorHex), rec.bytes);
+    paint.floodFill(entry, paint.nearestTexel(entry, hit.tri >> 1, hit.local), target, rec.bytes, rec.pattern);
     pushUndo(entry, rec);
     needsRender = true;
     savePaintSoon(entry);
@@ -301,10 +326,10 @@ canvas.addEventListener('pointerdown', (e) => {
   }
   canvas.setPointerCapture(e.pointerId);
   stroke = {
-    id: e.pointerId, lastX: e.clientX, lastY: e.clientY, entry, step: 5,
-    rec: paint.beginRecord(entry), target: state.tool === 'eraser' ? BASE_RGB : hexRGB(state.colorHex),
+    id: e.pointerId, lastX: e.clientX, lastY: e.clientY, lastTime: 0, entry, step: 5,
+    rec: paint.beginRecord(entry), target, spray: state.tool !== 'eraser',
   };
-  paintAt(e.clientX, e.clientY);
+  paintAt(e.clientX, e.clientY, FIRST_PUFF);
 });
 
 canvas.addEventListener('pointermove', (e) => {
@@ -365,23 +390,33 @@ function savePaintSoon(entry) {
 }
 async function savePaint(entry) {
   const { W, H, Q } = entry.layout;
-  const key = await dbCall('readwrite', (s) => s.put({ W, H, Q, rgb: paint.packRGB(entry) }, entry.id));
+  const pattern = entry.pattern ? paint.packRGB(entry.pattern) : null;
+  const key = await dbCall('readwrite', (s) => s.put({ W, H, Q, rgb: paint.packRGB(entry.paint), pattern }, entry.id));
   // the old vertex-color save is no longer needed once this one is stored
   if (key) try { localStorage.removeItem(STORE_KEY + entry.id); } catch {}
 }
-async function loadPaint(entry) {
+// Saved before paint moved into a texture: one linear rgb byte triple per vertex.
+function oldVertexColors(id) {
+  try { return atob(localStorage.getItem(STORE_KEY + id) || ''); } catch { return ''; }
+}
+// remap: for vertex colors saved on an older mesh, the old vertex for each new one.
+async function loadPaint(entry, remap) {
   const { W, H, Q } = entry.layout;
   const saved = await dbCall('readonly', (s) => s.get(entry.id));
-  if (saved && saved.W === W && saved.H === H && saved.Q === Q && paint.unpackRGB(entry, saved.rgb)) return;
+  if (saved && saved.W === W && saved.H === H && saved.Q === Q && paint.unpackRGB(entry, entry.paint, saved.rgb)) {
+    if (saved.pattern) {
+      ensurePattern(entry);
+      paint.unpackRGB(entry, entry.pattern, saved.pattern);
+    }
+    return;
+  }
 
-  // Saved before paint moved into a texture: one linear rgb byte triple per vertex.
-  let s;
-  try { s = localStorage.getItem(STORE_KEY + entry.id); } catch {}
-  if (!s) return;
-  const bin = atob(s);
-  if (bin.length !== entry.positions.length) return;
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const bin = oldVertexColors(entry.id);
+  if (!bin) return;
+  const n = entry.positions.length / 3, bytes = new Uint8Array(n * 3);
+  if (bin.length === n * 3) for (let i = 0; i < bytes.length; i++) bytes[i] = bin.charCodeAt(i);
+  else if (remap) for (let v = 0; v < n; v++) for (let a = 0; a < 3; a++) bytes[3 * v + a] = bin.charCodeAt(3 * remap[v] + a);
+  else return;
   paint.bakeVertexColors(entry, bytes);
   savePaint(entry);
 }
@@ -398,11 +433,20 @@ for (const [id, def] of Object.entries(DINOS)) {
 }
 
 const swatches = document.getElementById('swatches');
-function setColor(hex, el) {
-  state.colorHex = hex;
+function pick(el, brushCss) {
   document.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('on', s === el));
-  document.documentElement.style.setProperty('--brush', hex);
+  document.documentElement.style.setProperty('--brush', brushCss);
   if (state.tool === 'eraser' || state.tool === 'rotate') setTool('brush');
+}
+function setColor(hex, el) {
+  state.target = [...hexRGB(hex), 0, 0, 0];
+  pick(el, hex);
+}
+// A pattern covers what is under it, so its color part is black (see skin.js).
+function setPattern(index, el) {
+  state.target = [0, 0, 0, 0, 0, 0];
+  state.target[3 + index] = 255;
+  pick(el, getComputedStyle(el).backgroundImage);
 }
 for (const hex of COLORS) {
   const b = document.createElement('button');
@@ -412,6 +456,15 @@ for (const hex of COLORS) {
   b.onclick = () => setColor(hex, b);
   swatches.appendChild(b);
 }
+const PATTERN_NAMES = { zebra: 'Зебра', sand: 'Песок', rainbow: 'Радуга' };
+const patternsEl = document.getElementById('patterns');
+PATTERNS.forEach((id, i) => {
+  const b = document.createElement('button');
+  b.className = 'swatch pattern ' + id;
+  b.setAttribute('aria-label', PATTERN_NAMES[id]);
+  b.onclick = () => setPattern(i, b);
+  patternsEl.appendChild(b);
+});
 const custom = document.getElementById('customColor');
 custom.addEventListener('input', () => {
   custom.parentElement.style.background = custom.value;
@@ -524,6 +577,7 @@ canvas.addEventListener('webglcontextrestored', sceneChanged);
 
 renderer.setAnimationLoop((now) => {
   controls.update(); // keeps the damping going after the finger lifts
+  if (stroke?.spray && now - stroke.lastTime > PUFF_EVERY) paintAt(stroke.lastX, stroke.lastY);
   if (!needsRender) {
     lastFrame = 0;
     return;

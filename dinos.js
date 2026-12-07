@@ -2,10 +2,12 @@
 // smoothly blended primitives, meshed with surface nets.
 // Axes: +x = forward (head), +y = up, z = sideways. Ground at y = 0.
 
-import { buildGrid } from './grid.js';
-import { atlasLayout, buildRenderMesh } from './paint.js';
-
 // ---------- SDF primitives ----------
+
+// Parts are [sdf, blend] or [sdf, blend, CUT, depth]; a cut carves its shape
+// out of everything listed before it, at most `depth` below the surface, so
+// mouth lines and nostrils stay grooves and never go through the head.
+const CUT = 1;
 
 function smin(a, b, k) {
   if (k <= 0) return a < b ? a : b;
@@ -84,25 +86,54 @@ function leg(pts, kHip, kJoint) {
 export const DINOS = {
   trex: {
     name: 'Тираннозавр',
-    bounds: [[-3.95, -0.1, -1.0], [2.75, 3.1, 1.0]],
-    eyes: [[2.0, 2.63, 0.06]],
-    parts: () => [
-      [ellipsoid([0, 1.65, 0], [1.15, 0.72, 0.6], 0.1), 0],
-      ...chain([[-0.7, 1.75, 0, 0.52], [-1.8, 1.7, 0, 0.36], [-2.9, 1.45, 0, 0.17], [-3.75, 1.2, 0, 0.04]], 0.2),
-      ...chain([[0.8, 1.85, 0, 0.45], [1.3, 2.3, 0, 0.34]], 0.2),
-      [ellipsoid([1.75, 2.5, 0], [0.62, 0.36, 0.33]), 0.15],
-      [cone([1.9, 2.45, 0, 0.3], [2.4, 2.38, 0, 0.19]), 0.1],
-      [ellipsoid([1.8, 2.2, 0], [0.55, 0.16, 0.26], -0.1), 0.06],
-      [sym(ellipsoid([1.85, 2.73, 0.18], [0.2, 0.07, 0.09])), 0.06],
-      // legs
-      ...leg([[0.0, 1.55, 0.42, 0.42], [0.25, 0.95, 0.5, 0.23], [-0.05, 0.3, 0.5, 0.12]], 0.15, 0.08),
-      [sym(cone([-0.1, 0.2, 0.5, 0.14], [0.45, 0.09, 0.5, 0.09])), 0.08],
-      [sym(cone([-0.05, 0.15, 0.5, 0.1], [0.38, 0.07, 0.34, 0.065])), 0.05],
-      [sym(cone([-0.05, 0.15, 0.5, 0.1], [0.38, 0.07, 0.66, 0.065])), 0.05],
-      // tiny arms
-      [sym(cone([1.0, 1.75, 0.36, 0.09], [1.22, 1.5, 0.45, 0.06])), 0.06],
-      [sym(cone([1.22, 1.5, 0.45, 0.055], [1.42, 1.58, 0.42, 0.035])), 0.03],
-    ],
+    cell: 0.025,
+    bounds: [[-3.95, -0.1, -1.0], [2.85, 3.1, 1.0]],
+    eyes: [[2.0, 2.64, 0.06]],
+    parts: () => {
+      const body = [
+        [ellipsoid([0, 1.65, 0], [1.15, 0.72, 0.6], 0.1), 0],
+        ...chain([[-0.7, 1.75, 0, 0.52], [-1.8, 1.7, 0, 0.36], [-2.9, 1.45, 0, 0.17], [-3.75, 1.2, 0, 0.04]], 0.2),
+        ...chain([[0.8, 1.85, 0, 0.45], [1.3, 2.3, 0, 0.34]], 0.2),
+        // head: wide cranium, deep snout, lower jaw
+        [ellipsoid([1.62, 2.52, 0], [0.5, 0.34, 0.35]), 0.15],
+        [sym(ellipsoid([1.52, 2.4, 0.16], [0.26, 0.2, 0.15])), 0.1],
+        [ellipsoid([2.12, 2.46, 0], [0.55, 0.24, 0.2], -0.07), 0.15],
+        [ellipsoid([1.83, 2.18, 0], [0.58, 0.15, 0.25], -0.06), 0.06],
+        // mouth line, curving up at the back into a grin
+        [ellipsoid([2.1, 2.3, 0], [0.62, 0.02, 0.5], -0.05), 0.025, CUT, 0.04],
+        [sym(ellipsoid([1.47, 2.33, 0.25], [0.1, 0.018, 0.2], 0.4)), 0.02, CUT, 0.06],
+        // nostrils
+        [sym(ellipsoid([2.55, 2.53, 0.07], [0.05, 0.03, 0.035], -0.2)), 0.02, CUT, 0.05],
+        // brow ridges and the little horn in front of the eye
+        [sym(ellipsoid([1.92, 2.74, 0.15], [0.2, 0.06, 0.08], -0.1)), 0.05],
+        [sym(ellipsoid([2.12, 2.72, 0.12], [0.07, 0.06, 0.06])), 0.04],
+        // legs with thigh muscles
+        ...leg([[0.0, 1.55, 0.42, 0.42], [0.25, 0.95, 0.5, 0.23], [-0.05, 0.3, 0.5, 0.12]], 0.15, 0.08),
+        [sym(ellipsoid([0.08, 1.28, 0.47], [0.36, 0.46, 0.22], -0.35)), 0.12],
+        [sym(cone([-0.1, 0.2, 0.5, 0.14], [0.45, 0.09, 0.5, 0.09])), 0.08],
+        [sym(cone([-0.05, 0.15, 0.5, 0.1], [0.38, 0.07, 0.34, 0.065])), 0.05],
+        [sym(cone([-0.05, 0.15, 0.5, 0.1], [0.38, 0.07, 0.66, 0.065])), 0.05],
+        // toe claws
+        [sym(cone([0.42, 0.1, 0.5, 0.07], [0.62, 0.03, 0.5, 0.015])), 0.025],
+        [sym(cone([0.36, 0.08, 0.34, 0.05], [0.52, 0.025, 0.3, 0.012])), 0.02],
+        [sym(cone([0.36, 0.08, 0.66, 0.05], [0.52, 0.025, 0.7, 0.012])), 0.02],
+        // tiny arms with two clawed fingers
+        [sym(cone([1.0, 1.75, 0.36, 0.1], [1.22, 1.5, 0.45, 0.065])), 0.06],
+        [sym(cone([1.22, 1.5, 0.45, 0.06], [1.42, 1.58, 0.42, 0.04])), 0.03],
+        [sym(cone([1.4, 1.58, 0.42, 0.038], [1.53, 1.5, 0.38, 0.022])), 0.02],
+        [sym(cone([1.4, 1.58, 0.42, 0.038], [1.51, 1.48, 0.47, 0.022])), 0.02],
+      ];
+      // teeth hang from the upper lip along both sides of the mouth
+      const teeth = [];
+      for (let x = 1.62; x < 2.6; x += 0.1) {
+        const y = 2.33 - (x - 2.1) * 0.05;
+        const z = sideZ(body, x, y + 0.02) - 0.015;
+        if (z <= 0.02) break;
+        const s = x < 1.75 || x > 2.4 ? 0.8 : 1;
+        teeth.push([sym(cone([x, y + 0.03, z, 0.04 * s], [x + 0.015, y - 0.09 * s, z + 0.01, 0.008])), 0.012]);
+      }
+      return [...body, ...teeth];
+    },
   },
 
   brachio: {
@@ -238,13 +269,27 @@ export const DINOS = {
   },
 };
 
+// Side of the surface at (x, y), found by moving in from +z.
+function sideZ(parts, x, y) {
+  const f = compose(parts);
+  let z = 2;
+  while (z > 0 && f(x, y, z) > 0) z -= 0.005;
+  return z;
+}
+
 function compose(parts) {
   const n = parts.length;
   const fs = parts.map((p) => p[0]);
   const ks = parts.map((p) => p[1]);
+  const cuts = parts.map((p) => p[2] === CUT);
+  const depths = parts.map((p) => p[3]);
   return (x, y, z) => {
     let d = fs[0](x, y, z);
-    for (let i = 1; i < n; i++) d = smin(d, fs[i](x, y, z), ks[i]);
+    for (let i = 1; i < n; i++) {
+      const f = fs[i](x, y, z);
+      if (!cuts[i]) d = smin(d, f, ks[i]);
+      else d = -smin(-d, Math.max(f, -(d + depths[i])), ks[i]); // the cut, limited to a shell of `depth`
+    }
     return Math.max(d, -y); // flatten feet on the ground
   };
 }
@@ -256,8 +301,13 @@ for (let c = 0; c < 8; c++) CORNERS.push([c & 1, (c >> 1) & 1, (c >> 2) & 1]);
 const EDGES = [];
 for (let c = 0; c < 8; c++) for (const bit of [1, 2, 4]) if (!(c & bit)) EDGES.push([c, c | bit]);
 
-export function buildDino(id, cell = 0.035) {
+// Grid step; a dino can set its own `cell` (smaller = more detail and more
+// vertices to paint, so keep each dino under ~50k vertices).
+const CELL = 0.035;
+
+export function buildDino(id) {
   const def = DINOS[id];
+  const cell = def.cell || CELL;
   const sdf = compose(def.parts());
   const [bmin, bmax] = def.bounds;
   const h = cell;
@@ -400,19 +450,14 @@ export function buildDino(id, cell = 0.035) {
     code[q] = spread(k[0]) | (spread(k[1]) << 1) | (spread(k[2]) << 2);
   }
   const order = Array.from({ length: Q }, (_, q) => q).sort((a, b) => code[a] - code[b]);
-  const quads = new Uint32Array(Q * 4);
   const tris = new Uint32Array(Q * 6);
   order.forEach((q, n) => {
-    for (let c = 0; c < 4; c++) quads[4 * n + c] = quadList[4 * q + c];
     for (let c = 0; c < 6; c++) tris[6 * n + c] = idx[6 * q + c];
   });
 
-  // tris (and so the grid) keep quad n's triangles at 2n and 2n + 1.
+  // Quad n's two triangles are at 2n and 2n + 1, so the quads can be read
+  // back from the indices (see quadsFromTris in paint.js) and the baked mesh
+  // files need nothing more than the triangles.
   const indices = positions.length / 3 > 65535 ? tris : new Uint16Array(tris);
-  const layout = atlasLayout(Q);
-  return {
-    positions, normals, indices, quads, eyes, layout,
-    render: buildRenderMesh(positions, normals, quads, tris, layout),
-    grid: buildGrid(positions, indices),
-  };
+  return { positions, normals, indices, eyes };
 }
