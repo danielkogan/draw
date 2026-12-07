@@ -16,7 +16,7 @@ const PATCH = K * K * 4; // bytes
 
 // Barycentric weights of the 4 quad corners for every texel, matching how the
 // GPU interpolates over the two triangles (a,b,c) and (a,c,d).
-const WT = new Float32Array(K * K * 4);
+export const WT = new Float32Array(K * K * 4);
 for (let j = 0; j < K; j++)
   for (let i = 0; i < K; i++) {
     const s = i / E, t = j / E, o = 4 * (j * K + i);
