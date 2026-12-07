@@ -2,7 +2,7 @@
 const CACHE = 'dino-v3';
 const DINOS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'parasaur', 'spino', 'raptor'];
 const FILES = [
-  './', 'index.html', 'style.css', 'app.js', 'dinos.js', 'grid.js', 'meshfile.js', 'paint.js', 'worker.js', 'icon.png',
+  './', 'index.html', 'style.css', 'app.js', 'dinos.js', 'grid.js', 'meshfile.js', 'paint.js', 'skin.js', 'worker.js', 'icon.png',
   'manifest.json', 'vendor/three.module.js', 'vendor/controls/OrbitControls.js',
   ...DINOS.map((id) => `meshes/${id}.bin`),
   // old meshes, for carrying paintings made on them over (see tools/bake.mjs)

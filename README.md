@@ -13,7 +13,8 @@ The site is served by GitHub Pages from the `main` branch, so anything merged in
 ## Controls
 
 - drag a finger on the dinosaur to paint; drag on the empty background to rotate; pinch with two fingers to zoom
-- 🖌️ brush (3 sizes), 🪣 fill an area, 🧽 eraser, ✋ rotate without painting
+- 🖌️ brush (3 sizes) that works like a spray can: paint builds up softly with a speckled edge, and holding the finger still keeps spraying; 🪣 fill an area, 🧽 eraser, ✋ rotate without painting
+- under the colors: spray cans with patterns (zebra, sand, rainbow) and a custom color
 - ↩️ undo, 🗑️ clear, 📷 save a picture (on iPad, choose "Save Image" to put it in Photos)
 - each dinosaur's coloring is saved in the browser automatically
 
@@ -23,6 +24,7 @@ The site is served by GitHub Pages from the `main` branch, so anything merged in
 - `meshes/`: the meshes, baked ahead of time on a computer so the iPad only loads them; `meshfile.js` is their format.
 - `worker.js`: loads the mesh in the background (or builds it on the spot if its file is missing) and prepares it for painting.
 - `paint.js`: paint is stored in a texture atlas rather than in vertex colors, so strokes can be finer than the mesh. Each quad of the mesh owns a small patch of texels whose borders line up with its neighbours, so there are no seams.
+- `skin.js`: the dinosaur's skin. Scales are drawn in the shader on top of the paint, so they show through every color. Patterns are computed per pixel from the position on the body; a second atlas holds how much of each pattern covers a texel.
 - `grid.js`: a spatial grid over triangles, so the brush only checks what is near the finger.
 - `app.js`: the Three.js scene, painting, fill, undo and saving. A frame is drawn only when something changed, and the resolution drops automatically if the frame rate is low.
 - `vendor/`: a local copy of three.js r160, so no CDN is needed. The import in `OrbitControls.js` is changed to a relative path because Safari before 16.4 has no import maps.
