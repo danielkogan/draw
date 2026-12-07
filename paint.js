@@ -75,6 +75,7 @@ export function createPaint(entry, base) {
   for (let i = 0; i < data.length; i += 4) { data[i] = base[0]; data[i + 1] = base[1]; data[i + 2] = base[2]; data[i + 3] = 255; }
   entry.paint = data;
   entry.quadMark = new Uint32Array(Q);
+  entry.recordMark = new Uint32Array(Q); // the last record each quad was saved to
   entry.markId = 0;
   entry.dirtyRows = new Uint8Array(H / K); // one flag per row of patches
   entry.twins = null;
@@ -88,7 +89,11 @@ export function beginRecord(entry) {
   return { kind: 'patches', id: ++entry.markId, ids: [], bytes: new Uint8Array(PATCH * 64), size: 0 };
 }
 
+// Saves patch q as it is before rec's action first touches it. Later stamps
+// of the same stroke find it saved already.
 function recordPatch(entry, rec, q) {
+  if (entry.recordMark[q] === rec.id) return;
+  entry.recordMark[q] = rec.id;
   const { W, PR } = entry.layout, data = entry.paint;
   if (rec.ids.length * PATCH === rec.bytes.length) {
     const grown = new Uint8Array(rec.bytes.length * 2);
