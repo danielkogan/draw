@@ -5,14 +5,18 @@
 //   node tools/bake.mjs trex               only these
 //   node tools/bake.mjs --keep-old trex    see below
 //
+// A dino with `model` in dinos.js is made from a .glb file in models/ instead
+// of from parts (see tools/meshsdf.mjs).
+//
 // Paintings live in a texture laid out over the mesh, so a dino whose mesh
 // changes loses the paintings made on it. Only paintings from before that
 // texture (saved per vertex) can be carried over: --keep-old saves the old
 // positions to meshes/old/, and the app maps them by nearest vertex.
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { DINOS, buildDino } from '../dinos.js';
+import { DINOS, buildDino, meshSdf } from '../dinos.js';
 import { encodeMesh, decodeMesh } from '../meshfile.js';
+import { readGlb, placeModel, takeEyes, modelSdf } from './meshsdf.mjs';
 
 const root = new URL('../meshes/', import.meta.url);
 const args = process.argv.slice(2);
@@ -24,7 +28,7 @@ mkdirSync(new URL('old/', root), { recursive: true });
 
 for (const id of ids.length ? ids : Object.keys(DINOS)) {
   const t = performance.now();
-  const mesh = buildDino(id);
+  const mesh = DINOS[id].model ? buildModel(DINOS[id]) : buildDino(id);
   const nv = mesh.positions.length / 3;
   const file = new URL(`${id}.bin`, root);
 
@@ -47,4 +51,18 @@ for (const id of ids.length ? ids : Object.keys(DINOS)) {
   writeFileSync(file, bytes);
   console.log(`${id.padEnd(9)} ${String(nv).padStart(6)} vertices ${String(mesh.indices.length / 3).padStart(7)} triangles ` +
     `${(bytes.length / 1024).toFixed(0).padStart(5)} KB  ${((performance.now() - t) / 1000).toFixed(1)} s`);
+}
+
+function buildModel(def) {
+  const { file, eyes: eyeMat, eyeBall, ...place } = def.model;
+  const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)));
+  const P = glb.positions;
+  const { min, max } = placeModel(P, place);
+  let I = glb.indices, eyes = def.eyes || [];
+  if (eyeMat) ({ indices: I, eyes } = takeEyes(P, I, glb.groups, eyeMat, eyeBall || eyeMat));
+  const size = [0, 1, 2].map((a) => (max[a] - min[a]).toFixed(2)).join(' x ');
+  console.log(`  ${file}: ${I.length / 3} triangles, placed at ${size} (x forward, y up)`);
+  const cell = def.cell || 0.025;
+  const { sdf, normal, bounds } = modelSdf(P, I, cell);
+  return meshSdf(sdf, { ...def, cell, bounds, normal, eyes });
 }

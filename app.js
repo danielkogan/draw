@@ -186,6 +186,9 @@ let loadToken = 0;
 async function selectDino(id) {
   const token = ++loadToken;
   document.querySelectorAll('#dinos button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
+  const credit = document.getElementById('credit');
+  credit.hidden = !DINOS[id].credit;
+  if (DINOS[id].credit) { credit.textContent = DINOS[id].credit.text; credit.href = DINOS[id].credit.url; }
   try { localStorage.setItem(STORE_KEY + 'last', id); } catch {}
   if (state.dino) {
     scene.remove(state.dino.mesh);

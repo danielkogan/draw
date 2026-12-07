@@ -84,58 +84,12 @@ function leg(pts, kHip, kJoint) {
 // ---------- Dinosaurs ----------
 
 export const DINOS = {
+  // "Tyrannosaurus rex – Animated" by Animal Animator, CC BY 4.0 (see README)
   trex: {
     name: 'Тираннозавр',
-    cell: 0.025,
-    bounds: [[-3.95, -0.1, -1.0], [2.85, 3.1, 1.0]],
-    eyes: [[2.0, 2.64, 0.06]],
-    parts: () => {
-      const body = [
-        [ellipsoid([0, 1.65, 0], [1.15, 0.72, 0.6], 0.1), 0],
-        ...chain([[-0.7, 1.75, 0, 0.52], [-1.8, 1.7, 0, 0.36], [-2.9, 1.45, 0, 0.17], [-3.75, 1.2, 0, 0.04]], 0.2),
-        ...chain([[0.8, 1.85, 0, 0.45], [1.3, 2.3, 0, 0.34]], 0.2),
-        // head: wide cranium, deep snout, lower jaw
-        [ellipsoid([1.62, 2.52, 0], [0.5, 0.34, 0.35]), 0.15],
-        [sym(ellipsoid([1.52, 2.4, 0.16], [0.26, 0.2, 0.15])), 0.1],
-        [ellipsoid([2.12, 2.46, 0], [0.55, 0.24, 0.2], -0.07), 0.15],
-        [ellipsoid([1.83, 2.18, 0], [0.58, 0.15, 0.25], -0.06), 0.06],
-        // mouth line, curving up at the back into a grin
-        [ellipsoid([2.1, 2.3, 0], [0.62, 0.02, 0.5], -0.05), 0.025, CUT, 0.04],
-        [sym(ellipsoid([1.47, 2.33, 0.25], [0.1, 0.018, 0.2], 0.4)), 0.02, CUT, 0.06],
-        // nostrils
-        [sym(ellipsoid([2.55, 2.53, 0.07], [0.05, 0.03, 0.035], -0.2)), 0.02, CUT, 0.05],
-        // brow ridges and the little horn in front of the eye
-        [sym(ellipsoid([1.92, 2.74, 0.15], [0.2, 0.06, 0.08], -0.1)), 0.05],
-        [sym(ellipsoid([2.12, 2.72, 0.12], [0.07, 0.06, 0.06])), 0.04],
-        // legs with thigh muscles
-        ...leg([[0.0, 1.55, 0.42, 0.42], [0.25, 0.95, 0.5, 0.23], [-0.05, 0.3, 0.5, 0.12]], 0.15, 0.08),
-        [sym(ellipsoid([0.08, 1.28, 0.47], [0.36, 0.46, 0.22], -0.35)), 0.12],
-        [sym(cone([-0.1, 0.2, 0.5, 0.14], [0.45, 0.09, 0.5, 0.09])), 0.08],
-        [sym(cone([-0.05, 0.15, 0.5, 0.1], [0.38, 0.07, 0.34, 0.065])), 0.05],
-        [sym(cone([-0.05, 0.15, 0.5, 0.1], [0.38, 0.07, 0.66, 0.065])), 0.05],
-        // toe claws
-        [sym(cone([0.42, 0.1, 0.5, 0.07], [0.62, 0.03, 0.5, 0.015])), 0.025],
-        [sym(cone([0.36, 0.08, 0.34, 0.05], [0.52, 0.025, 0.3, 0.012])), 0.02],
-        [sym(cone([0.36, 0.08, 0.66, 0.05], [0.52, 0.025, 0.7, 0.012])), 0.02],
-        // tiny arms with two clawed fingers
-        [sym(cone([1.0, 1.75, 0.36, 0.1], [1.22, 1.5, 0.45, 0.065])), 0.06],
-        [sym(cone([1.22, 1.5, 0.45, 0.06], [1.42, 1.58, 0.42, 0.04])), 0.03],
-        [sym(cone([1.4, 1.58, 0.42, 0.038], [1.53, 1.5, 0.38, 0.022])), 0.02],
-        [sym(cone([1.4, 1.58, 0.42, 0.038], [1.51, 1.48, 0.47, 0.022])), 0.02],
-      ];
-      // teeth hang from the upper lip along both sides of the mouth
-      const teeth = [];
-      for (let x = 1.62; x < 2.6; x += 0.1) {
-        const y = 2.33 - (x - 2.1) * 0.05;
-        const z = sideZ(body, x, y + 0.02) - 0.015;
-        if (z <= 0.02) break;
-        const s = x < 1.75 || x > 2.4 ? 0.8 : 1;
-        teeth.push([sym(cone([x, y + 0.03, z, 0.04 * s], [x + 0.015, y - 0.09 * s, z + 0.01, 0.008])), 0.012]);
-      }
-      return [...body, ...teeth];
-    },
+    credit: { text: 'Модель: Animal Animator, CC BY 4.0, изменена', url: 'https://animalanimator.com/free-3d-animated-t-rex-reference/' },
+    model: { file: 'models/trex-aa.glb', turn: 90, length: 6.8, eyes: /^Eye_/, eyeBall: /^Eye_Baked/ },
   },
-
   brachio: {
     name: 'Брахиозавр',
     bounds: [[-4.45, -0.1, -1.05], [3.0, 5.85, 1.05]],
@@ -269,14 +223,6 @@ export const DINOS = {
   },
 };
 
-// Side of the surface at (x, y), found by moving in from +z.
-function sideZ(parts, x, y) {
-  const f = compose(parts);
-  let z = 2;
-  while (z > 0 && f(x, y, z) > 0) z -= 0.005;
-  return z;
-}
-
 function compose(parts) {
   const n = parts.length;
   const fs = parts.map((p) => p[0]);
@@ -307,8 +253,14 @@ const CELL = 0.035;
 
 export function buildDino(id) {
   const def = DINOS[id];
+  if (!def.parts) throw new Error(`${id} is made from a model file; bake it with tools/bake.mjs`);
+  return meshSdf(compose(def.parts()), def);
+}
+
+// Surface nets over any signed distance function. def: { bounds, eyes, cell,
+// normal }; `normal(x, y, z)` replaces the gradient of `sdf` if given.
+export function meshSdf(sdf, def) {
   const cell = def.cell || CELL;
-  const sdf = compose(def.parts());
   const [bmin, bmax] = def.bounds;
   const h = cell;
   const nx = Math.ceil((bmax[0] - bmin[0]) / h) + 1;
@@ -406,6 +358,7 @@ export function buildDino(id) {
   const e = h * 0.5;
   for (let v = 0; v < positions.length; v += 3) {
     const x = positions[v], y = positions[v + 1], z = positions[v + 2];
+    if (def.normal) { normals.set(def.normal(x, y, z), v); continue; }
     let gx = sdf(x + e, y, z) - sdf(x - e, y, z);
     let gy = sdf(x, y + e, z) - sdf(x, y - e, z);
     let gz = sdf(x, y, z + e) - sdf(x, y, z - e);
@@ -425,7 +378,9 @@ export function buildDino(id) {
 
   // Eyes: march in from the side to find the surface
   const eyes = [];
-  for (const [ex, ey, r] of def.eyes) {
+  for (const eye of def.eyes) {
+    if (eye.length === 4) { eyes.push(eye); continue; } // already placed
+    const [ex, ey, r] = eye;
     let z = bmax[2];
     while (z > 0 && sdf(ex, ey, z) > 0) z -= 0.005;
     const ez = z - r * 0.6;

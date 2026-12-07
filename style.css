@@ -163,6 +163,19 @@ aside, nav {
   background: var(--brush, var(--ink));
 }
 
+/* ---- credit for models made by other people ---- */
+#credit {
+  position: fixed;
+  left: 50%;
+  bottom: calc(6px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: rgba(40, 35, 25, 0.45);
+  text-decoration: none;
+  white-space: nowrap;
+  z-index: 2;
+}
+
 /* ---- loading ---- */
 #loading {
   position: fixed;
