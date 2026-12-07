@@ -4,8 +4,9 @@
 
 // ---------- SDF primitives ----------
 
-// Parts are [sdf, blend] or [sdf, blend, CUT]; a cut carves its shape out of
-// everything listed before it (mouth lines, nostrils).
+// Parts are [sdf, blend] or [sdf, blend, CUT, depth]; a cut carves its shape
+// out of everything listed before it, at most `depth` below the surface, so
+// mouth lines and nostrils stay grooves and never go through the head.
 const CUT = 1;
 
 function smin(a, b, k) {
@@ -99,10 +100,10 @@ export const DINOS = {
         [ellipsoid([2.12, 2.46, 0], [0.55, 0.24, 0.2], -0.07), 0.15],
         [ellipsoid([1.83, 2.18, 0], [0.58, 0.15, 0.25], -0.06), 0.06],
         // mouth line, curving up at the back into a grin
-        [ellipsoid([2.1, 2.3, 0], [0.62, 0.02, 0.5], -0.05), 0.025, CUT],
-        [sym(ellipsoid([1.47, 2.33, 0.25], [0.1, 0.018, 0.2], 0.4)), 0.02, CUT],
+        [ellipsoid([2.1, 2.3, 0], [0.62, 0.02, 0.5], -0.05), 0.025, CUT, 0.04],
+        [sym(ellipsoid([1.47, 2.33, 0.25], [0.1, 0.018, 0.2], 0.4)), 0.02, CUT, 0.06],
         // nostrils
-        [sym(ellipsoid([2.55, 2.53, 0.07], [0.05, 0.03, 0.035], -0.2)), 0.02, CUT],
+        [sym(ellipsoid([2.55, 2.53, 0.07], [0.05, 0.03, 0.035], -0.2)), 0.02, CUT, 0.05],
         // brow ridges and the little horn in front of the eye
         [sym(ellipsoid([1.92, 2.74, 0.15], [0.2, 0.06, 0.08], -0.1)), 0.05],
         [sym(ellipsoid([2.12, 2.72, 0.12], [0.07, 0.06, 0.06])), 0.04],
@@ -281,11 +282,13 @@ function compose(parts) {
   const fs = parts.map((p) => p[0]);
   const ks = parts.map((p) => p[1]);
   const cuts = parts.map((p) => p[2] === CUT);
+  const depths = parts.map((p) => p[3]);
   return (x, y, z) => {
     let d = fs[0](x, y, z);
     for (let i = 1; i < n; i++) {
       const f = fs[i](x, y, z);
-      d = cuts[i] ? -smin(-d, f, ks[i]) : smin(d, f, ks[i]);
+      if (!cuts[i]) d = smin(d, f, ks[i]);
+      else d = -smin(-d, Math.max(f, -(d + depths[i])), ks[i]); // the cut, limited to a shell of `depth`
     }
     return Math.max(d, -y); // flatten feet on the ground
   };
