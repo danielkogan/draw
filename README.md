@@ -19,13 +19,24 @@ The site is served by GitHub Pages from the `main` branch, so anything merged in
 
 ## How it works
 
-- `dinos.js`: each dinosaur is a signed distance field (SDF) built from smoothly blended ellipsoids and cones. The mesh is built with surface nets.
-- `worker.js`: builds the mesh in the background.
+- `dinos.js`: each dinosaur is a signed distance field (SDF) built from smoothly blended ellipsoids and cones (and cuts: mouth lines, nostrils). The mesh is built with surface nets.
+- `meshes/`: the meshes, baked ahead of time on a computer so the iPad only loads them; `meshfile.js` is their format.
+- `worker.js`: loads the mesh in the background (or builds it on the spot if its file is missing) and prepares it for painting.
 - `paint.js`: paint is stored in a texture atlas rather than in vertex colors, so strokes can be finer than the mesh. Each quad of the mesh owns a small patch of texels whose borders line up with its neighbours, so there are no seams.
-- `grid.js`: a spatial grid over vertices and triangles, so the brush only checks what is near the finger.
+- `grid.js`: a spatial grid over triangles, so the brush only checks what is near the finger.
 - `app.js`: the Three.js scene, painting, fill, undo and saving. A frame is drawn only when something changed, and the resolution drops automatically if the frame rate is low.
 - `vendor/`: a local copy of three.js r160, so no CDN is needed. The import in `OrbitControls.js` is changed to a relative path because Safari before 16.4 has no import maps.
 - `sw.js` and `manifest.json`: the service worker that caches files for offline use, and the home-screen app manifest.
+
+## Changing the dinosaurs
+
+After editing `dinos.js`, rebake the meshes:
+
+```bash
+node tools/bake.mjs
+```
+
+A painting is tied to the mesh it was made on, so a dinosaur whose mesh changes loses the paintings already made on it. Only rebake the dinosaurs you changed (`node tools/bake.mjs trex`).
 
 ## Development
 

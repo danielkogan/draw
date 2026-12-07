@@ -29,6 +29,20 @@ export function atlasLayout(Q) {
   return { PR, W: PR * K, H: Math.ceil(Q / PR) * K, Q };
 }
 
+// Quad n of the mesh is triangles 2n (a,b,c) and 2n + 1 (a,c,d), each maybe
+// flipped to face outward (a stays first); reads a,b,c,d back from them.
+export function quadsFromTris(tris) {
+  const Q = tris.length / 6, quads = new Uint32Array(Q * 4);
+  for (let q = 0; q < Q; q++) {
+    const t = 6 * q, a = tris[t], d1 = tris[t + 4], d2 = tris[t + 5];
+    // c is on both triangles, b only on the first, d only on the second
+    const firstIsC = tris[t + 1] === d1 || tris[t + 1] === d2;
+    const c = firstIsC ? tris[t + 1] : tris[t + 2], b = firstIsC ? tris[t + 2] : tris[t + 1];
+    quads[4 * q] = a; quads[4 * q + 1] = b; quads[4 * q + 2] = c; quads[4 * q + 3] = d1 === c ? d2 : d1;
+  }
+  return quads;
+}
+
 // Mesh for drawing: every quad gets 4 vertices of its own, for its own uvs.
 // quads: a,b,c,d per quad; tris: its two triangles (a,b,c)(a,c,d), possibly flipped.
 export function buildRenderMesh(P, N, quads, tris, { PR, W, H, Q }) {

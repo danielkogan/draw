@@ -115,7 +115,7 @@ worker.onmessage = (e) => {
   pending[e.data.id]?.(e.data);
   delete pending[e.data.id];
 };
-const requestMesh = (id) => new Promise((res) => { pending[id] = res; worker.postMessage({ id }); });
+const requestMesh = (id, oldCount) => new Promise((res) => { pending[id] = res; worker.postMessage({ id, oldCount }); });
 
 const eyeMat = new THREE.MeshStandardMaterial({ color: 0x1b1a18, roughness: 0.25 });
 const shineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -159,7 +159,7 @@ async function makeEntry(id, data) {
     mesh.add(eye);
   }
 
-  await loadPaint(entry);
+  await loadPaint(entry, data.remap);
   entry.dirtyRows.fill(0); // the first draw uploads everything
   return entry;
 }
@@ -180,7 +180,7 @@ async function selectDino(id) {
 
   if (!cache[id]) {
     loadingEl.classList.add('show');
-    const data = await requestMesh(id);
+    const data = await requestMesh(id, oldVertexColors(id).length / 3);
     cache[id] = await makeEntry(id, data);
     loadingEl.classList.remove('show');
   }
@@ -369,19 +369,22 @@ async function savePaint(entry) {
   // the old vertex-color save is no longer needed once this one is stored
   if (key) try { localStorage.removeItem(STORE_KEY + entry.id); } catch {}
 }
-async function loadPaint(entry) {
+// Saved before paint moved into a texture: one linear rgb byte triple per vertex.
+function oldVertexColors(id) {
+  try { return atob(localStorage.getItem(STORE_KEY + id) || ''); } catch { return ''; }
+}
+// remap: for vertex colors saved on an older mesh, the old vertex for each new one.
+async function loadPaint(entry, remap) {
   const { W, H, Q } = entry.layout;
   const saved = await dbCall('readonly', (s) => s.get(entry.id));
   if (saved && saved.W === W && saved.H === H && saved.Q === Q && paint.unpackRGB(entry, saved.rgb)) return;
 
-  // Saved before paint moved into a texture: one linear rgb byte triple per vertex.
-  let s;
-  try { s = localStorage.getItem(STORE_KEY + entry.id); } catch {}
-  if (!s) return;
-  const bin = atob(s);
-  if (bin.length !== entry.positions.length) return;
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const bin = oldVertexColors(entry.id);
+  if (!bin) return;
+  const n = entry.positions.length / 3, bytes = new Uint8Array(n * 3);
+  if (bin.length === n * 3) for (let i = 0; i < bytes.length; i++) bytes[i] = bin.charCodeAt(i);
+  else if (remap) for (let v = 0; v < n; v++) for (let a = 0; a < 3; a++) bytes[3 * v + a] = bin.charCodeAt(3 * remap[v] + a);
+  else return;
   paint.bakeVertexColors(entry, bytes);
   savePaint(entry);
 }
