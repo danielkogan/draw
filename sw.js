@@ -1,10 +1,12 @@
 // Caches the app so it works offline once installed to the home screen.
-const CACHE = 'dino-v4';
+const CACHE = 'dino-v5';
 const DINOS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'parasaur', 'spino', 'raptor'];
+const RELIEFS = ['trike']; // dinos with relief: true in dinos.js
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'dinos.js', 'grid.js', 'meshfile.js', 'paint.js', 'skin.js', 'worker.js', 'icon.png',
   'manifest.json', 'vendor/three.module.js', 'vendor/controls/OrbitControls.js',
   ...DINOS.map((id) => `meshes/${id}.bin`),
+  ...RELIEFS.map((id) => `meshes/${id}-relief.png`),
 ];
 
 self.addEventListener('install', (e) => {

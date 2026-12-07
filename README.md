@@ -22,6 +22,7 @@ The site is served by GitHub Pages from the `main` branch, so anything merged in
 
 - `dinos.js`: each dinosaur is a signed distance field (SDF) built from smoothly blended ellipsoids and cones (and cuts: mouth lines, nostrils). The mesh is built with surface nets.
 - `tools/meshsdf.mjs`: dinos made from a model file (`model` in `dinos.js`). Reads a `.glb`, turns it into a signed distance field and meshes it with the same surface nets, so painting works the same way. Eyes, teeth and other separate pieces are merged into one body; the model's own eyeballs become the app's eyes.
+- `tools/relief.mjs`: for a model dino with `relief: true`, bakes the model's normal and occlusion maps into `meshes/<id>-relief.png`, laid out like the paint atlas. The app draws the model's own wrinkles and folds from it in place of the scales. Rebaking the mesh rebakes the relief too, as both must match.
 - `meshes/`: the meshes, baked ahead of time on a computer so the iPad only loads them; `meshfile.js` is their format.
 - `worker.js`: loads the mesh in the background (or builds it on the spot if its file is missing) and prepares it for painting.
 - `paint.js`: paint is stored in a texture atlas rather than in vertex colors, so strokes can be finer than the mesh. Each quad of the mesh owns a small patch of texels whose borders line up with its neighbours, so there are no seams.
@@ -44,6 +45,7 @@ Dinos made from model files need the file in `models/` to rebake. The files are 
 ## Models by other people
 
 - Тираннозавр: ["Tyrannosaurus rex – Animated"](https://sketchfab.com/3d-models/tyrannosaurus-rex-animated-3f39bdd3b5ee4e9494700c6addf51c23) by [Animal Animator](https://animalanimator.com/free-3d-animated-t-rex-reference/), licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Changed: remeshed into a single surface for painting, eyes replaced, textures and animations dropped. Save the glTF download as `models/trex-aa.glb`.
+- Трицератопс: ["Triceratops dinosaur"](https://sketchfab.com/3d-models/triceratops-dinosaur-87527079bad44917ab1b98a456b46c7e) by [wojciechmiedziocha](https://sketchfab.com/wojciechmiedziocha), licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Changed: remeshed into a single surface for painting, eyes added, colors dropped, normal and occlusion maps baked into a relief for the new surface. Save the glTF download as `models/triceratops-wm.glb`.
 
 A painting is tied to the mesh it was made on, so a dinosaur whose mesh changes loses the paintings already made on it. Only rebake the dinosaurs you changed (`node tools/bake.mjs trex`).
 

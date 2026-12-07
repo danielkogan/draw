@@ -16,6 +16,9 @@ const NORM = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 };
 // All triangles of the default scene, in world space, posed as the file is
 // (skinned meshes are skinned with the pose of their joints). `groups` says
 // which triangles came from which primitive: { material, first, count }.
+// normals, tangents (xyz + handedness) and uvs come along when every primitive
+// has them (else null), and texture(material, slot) gives the bytes of a
+// material's image, e.g. texture('skin', 'normalTexture').
 export function readGlb(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0, true) !== 0x46546c67) throw new Error('not a .glb file');
@@ -62,7 +65,8 @@ export function readGlb(bytes) {
   const scene = g.scenes[g.scene || 0];
   for (const r of scene.nodes) visit(r, IDENTITY);
 
-  const pos = [], idx = [], groups = [];
+  const pos = [], nrm = [], tan = [], uvs = [], idx = [], groups = [];
+  let hasN = true, hasT = true, hasUv = true;
   world.forEach((W, ni) => {
     if (!W) return;
     const nd = g.nodes[ni];
@@ -78,9 +82,31 @@ export function readGlb(bytes) {
       const P = read(p.attributes.POSITION);
       const J = joints && p.attributes.JOINTS_0 !== undefined ? read(p.attributes.JOINTS_0) : null;
       const Wt = J ? read(p.attributes.WEIGHTS_0) : null;
+      const A = p.attributes;
+      const N = A.NORMAL !== undefined ? read(A.NORMAL) : null;
+      const T = A.TANGENT !== undefined ? read(A.TANGENT) : null;
+      const UV = A.TEXCOORD_0 !== undefined ? read(A.TEXCOORD_0) : null;
+      hasN &&= !!N; hasT &&= !!T; hasUv &&= !!UV;
       const first = pos.length / 3;
       for (let v = 0; v < P.length / 3; v++) {
         const x = P[3 * v], y = P[3 * v + 1], z = P[3 * v + 2];
+        // the matrix this vertex moves by, for its normal and tangent
+        let M = W;
+        if (J) {
+          M = new Float64Array(16);
+          let ws = 0;
+          for (let c = 0; c < 4; c++) {
+            const w = Wt[4 * v + c];
+            if (!w) continue;
+            const Mj = joints[J[4 * v + c]];
+            for (let e = 0; e < 16; e++) M[e] += w * Mj[e];
+            ws += w;
+          }
+          for (let e = 0; e < 16; e++) M[e] /= ws;
+        }
+        if (N) nrm.push(...unit(normalMatrix(M), N[3 * v], N[3 * v + 1], N[3 * v + 2]));
+        if (T) tan.push(...unit(M, T[4 * v], T[4 * v + 1], T[4 * v + 2]), T[4 * v + 3]);
+        if (UV) uvs.push(UV[2 * v], UV[2 * v + 1]);
         if (J) {
           let ox = 0, oy = 0, oz = 0, ws = 0;
           for (let c = 0; c < 4; c++) {
@@ -102,7 +128,38 @@ export function readGlb(bytes) {
       for (let i = 0; i < I.length; i++) idx.push(first + I[i]);
     }
   });
-  return { positions: new Float64Array(pos), indices: new Uint32Array(idx), groups };
+
+  const texture = (material, slot) => {
+    const m = (g.materials || []).find((x) => x.name === material);
+    const ref = m && (m[slot] || m.pbrMetallicRoughness?.[slot]);
+    if (!ref) return null;
+    if (ref.texCoord) throw new Error(`${slot} of ${material} uses a second set of uvs, which isn't supported`);
+    const img = g.images[g.textures[ref.index].source];
+    if (img.bufferView === undefined) throw new Error(`${slot} of ${material} is not inside the .glb`);
+    const bv = g.bufferViews[img.bufferView];
+    return bin.subarray(bv.byteOffset || 0, (bv.byteOffset || 0) + bv.byteLength);
+  };
+  return {
+    positions: new Float64Array(pos), indices: new Uint32Array(idx), groups, texture,
+    normals: hasN ? new Float64Array(nrm) : null,
+    tangents: hasT ? new Float64Array(tan) : null,
+    uvs: hasUv ? new Float64Array(uvs) : null,
+  };
+}
+
+// Inverse transpose of the upper 3x3 of M, as a 4x4 (column-major) for unit().
+function normalMatrix(M) {
+  const [a, b, c, , d, e, f, , g, h, i] = M;
+  const A = e * i - f * h, B = f * g - d * i, C = d * h - e * g;
+  const D = c * h - b * i, E = a * i - c * g, F = b * g - a * h;
+  const G = b * f - c * e, H = c * d - a * f, I = a * e - b * d;
+  // columns of the inverse transpose are the cofactor rows (scale doesn't matter)
+  return [A, B, C, 0, D, E, F, 0, G, H, I, 0, 0, 0, 0, 1];
+}
+function unit(M, x, y, z) {
+  const ox = M[0] * x + M[4] * y + M[8] * z, oy = M[1] * x + M[5] * y + M[9] * z, oz = M[2] * x + M[6] * y + M[10] * z;
+  const l = Math.hypot(ox, oy, oz) || 1;
+  return [ox / l, oy / l, oz / l];
 }
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -127,13 +184,16 @@ function trs(t = [0, 0, 0], q = [0, 0, 0, 1], s = [1, 1, 1]) {
 
 // Turn the model around y by `turn` degrees (glTF is +y up; our dinos face
 // +x), scale it to `length` along x, center it, and stand it on y = -sink.
-export function placeModel(P, { turn = 0, length = 6.8, sink = 0.03 }) {
+// Directions (normals, tangents) given in `dirs` as [array, stride] are turned
+// along.
+export function placeModel(P, { turn = 0, length = 6.8, sink = 0.03 }, dirs = []) {
   const a = (turn * Math.PI) / 180, co = Math.cos(a), si = Math.sin(a);
-  for (let v = 0; v < P.length; v += 3) {
-    const x = P[v], z = P[v + 2];
-    P[v] = co * x + si * z;
-    P[v + 2] = -si * x + co * z;
-  }
+  for (const [D, stride] of [[P, 3], ...dirs])
+    for (let v = 0; v < D.length; v += stride) {
+      const x = D[v], z = D[v + 2];
+      D[v] = co * x + si * z;
+      D[v + 2] = -si * x + co * z;
+    }
   const { min, max } = box(P);
   const s = length / (max[0] - min[0]);
   const shift = [-(min[0] + max[0]) / 2, -min[1], -(min[2] + max[2]) / 2];
