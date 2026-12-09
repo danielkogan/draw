@@ -14,7 +14,8 @@ const COLORS = [
 ];
 const BASE_RGB = hexRGB('#fbfaf7');
 // What the brush sprays: [r,g,b] in sRGB bytes, then how much of each pattern.
-const ERASER = [...BASE_RGB, 0, 0, 0];
+const NO_PATTERNS = new Array(paint.PATTERN_SLOTS).fill(0);
+const ERASER = [...BASE_RGB, ...NO_PATTERNS];
 const STORE_KEY = 'dino-paint-v1:';
 
 function hexRGB(hex) {
@@ -60,12 +61,12 @@ scene.add(ground);
 // ---------- state ----------
 
 const state = {
-  target: [0, 0, 0, 0, 0, 0], // set with the color or pattern
+  target: null, // set with the color or pattern
   size: 0.15,
   tool: 'brush',
   dino: null, // current entry from cache
 };
-const cache = {}; // id -> { mesh, geom, texture, patternTexture, paint, pattern, positions, normals, quads, grid, undo[] }
+const cache = {}; // id -> { mesh, geom, texture, patternTextures, paint, pattern, positions, normals, quads, grid, undo[] }
 
 // Frames are only drawn when something changed.
 let needsRender = true;
@@ -81,8 +82,12 @@ function flushPaint(entry) {
   const rows = entry.dirtyRows;
   const gl = renderer.getContext();
   const { W } = entry.layout, K = paint.K;
-  for (const [texture, data] of [[entry.texture, entry.paint], [entry.patternTexture, entry.pattern]]) {
-    if (!texture) continue;
+  const atlases = [[entry.texture, entry.paint]];
+  if (entry.pattern) {
+    const planes = paint.patternPlanes(entry);
+    entry.patternTextures.forEach((t, p) => atlases.push([t, planes[p]]));
+  }
+  for (const [texture, data] of atlases) {
     const props = renderer.properties.get(texture);
     // not on the GPU yet: the next draw uploads all of it
     if (!props.__webglTexture || props.__version !== texture.version) continue;
@@ -123,8 +128,8 @@ function atlasTexture(entry, data, colorSpace) {
 // Gives the dino its pattern atlas the first time a pattern is painted on it.
 function ensurePattern(entry) {
   if (!paint.ensurePattern(entry)) return;
-  entry.patternTexture = atlasTexture(entry, entry.pattern, THREE.NoColorSpace);
-  entry.setPatternMap(entry.patternTexture);
+  entry.patternTextures = paint.patternPlanes(entry).map((plane) => atlasTexture(entry, plane, THREE.NoColorSpace));
+  entry.setPatternMaps(entry.patternTextures);
 }
 
 // ---------- dino loading ----------
@@ -160,7 +165,7 @@ async function makeEntry(id, data) {
   entry.texture = atlasTexture(entry, entry.paint, THREE.SRGBColorSpace);
   if (DINOS[id].model?.relief) entry.reliefTexture = await loadRelief(id, entry.layout);
   const skin = makeSkinMaterial(entry.texture, entry.reliefTexture);
-  entry.setPatternMap = skin.setPatternMap;
+  entry.setPatternMaps = skin.setPatternMaps;
 
   const mesh = new THREE.Mesh(geom, skin.material);
   entry.mesh = mesh;
@@ -211,7 +216,7 @@ async function selectDino(id) {
   if (state.dino) {
     scene.remove(state.dino.mesh);
     state.dino.texture.dispose(); // frees GPU memory; uploaded again when shown
-    state.dino.patternTexture?.dispose();
+    state.dino.patternTextures?.forEach((t) => t.dispose());
     state.dino.reliefTexture?.dispose();
     sceneChanged();
   }
@@ -337,7 +342,7 @@ canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   const entry = state.dino;
   const target = state.tool === 'eraser' ? ERASER : state.target;
-  if (target[3] || target[4] || target[5]) ensurePattern(entry);
+  if (target.some((v, k) => k >= 3 && v)) ensurePattern(entry);
   if (state.tool === 'fill') {
     const rec = paint.fullRecord(entry);
     paint.floodFill(entry, paint.nearestTexel(entry, hit.tri >> 1, hit.local), target, rec.bytes, rec.pattern);
@@ -412,8 +417,10 @@ function savePaintSoon(entry) {
 }
 async function savePaint(entry) {
   const { W, H, Q } = entry.layout;
-  const pattern = entry.pattern ? paint.packRGB(entry.pattern) : null;
-  const key = await dbCall('readwrite', (s) => s.put({ W, H, Q, rgb: paint.packRGB(entry.paint), pattern }, entry.id));
+  // patterns: all planes as they are (every channel is used); older saves
+  // have `pattern`, the rgb of the first plane only
+  const patterns = entry.pattern ? entry.pattern.slice() : null;
+  const key = await dbCall('readwrite', (s) => s.put({ W, H, Q, rgb: paint.packRGB(entry.paint), patterns }, entry.id));
   // the old vertex-color save is no longer needed once this one is stored
   if (key) try { localStorage.removeItem(STORE_KEY + entry.id); } catch {}
 }
@@ -426,9 +433,10 @@ async function loadPaint(entry, remap) {
   const { W, H, Q } = entry.layout;
   const saved = await dbCall('readonly', (s) => s.get(entry.id));
   if (saved && saved.W === W && saved.H === H && saved.Q === Q && paint.unpackRGB(entry, entry.paint, saved.rgb)) {
-    if (saved.pattern) {
+    if (saved.patterns || saved.pattern) {
       ensurePattern(entry);
-      paint.unpackRGB(entry, entry.pattern, saved.pattern);
+      if (saved.patterns?.length === entry.pattern.length) entry.pattern.set(saved.patterns);
+      else if (saved.pattern) paint.unpackRGB(entry, paint.patternPlanes(entry)[0], saved.pattern);
     }
     return;
   }
@@ -461,12 +469,12 @@ function pick(el, brushCss) {
   if (state.tool === 'eraser' || state.tool === 'rotate') setTool('brush');
 }
 function setColor(hex, el) {
-  state.target = [...hexRGB(hex), 0, 0, 0];
+  state.target = [...hexRGB(hex), ...NO_PATTERNS];
   pick(el, hex);
 }
 // A pattern covers what is under it, so its color part is black (see skin.js).
 function setPattern(index, el) {
-  state.target = [0, 0, 0, 0, 0, 0];
+  state.target = [0, 0, 0, ...NO_PATTERNS];
   state.target[3 + index] = 255;
   pick(el, getComputedStyle(el).backgroundImage);
 }
@@ -478,7 +486,10 @@ for (const hex of COLORS) {
   b.onclick = () => setColor(hex, b);
   swatches.appendChild(b);
 }
-const PATTERN_NAMES = { zebra: 'Зебра', sand: 'Песок', rainbow: 'Радуга' };
+const PATTERN_NAMES = {
+  zebra: 'Зебра', sand: 'Песок', rainbow: 'Радуга', leopard: 'Леопард',
+  giraffe: 'Жираф', jungle: 'Джунгли', lava: 'Лава', space: 'Космос',
+};
 const patternsEl = document.getElementById('patterns');
 PATTERNS.forEach((id, i) => {
   const b = document.createElement('button');

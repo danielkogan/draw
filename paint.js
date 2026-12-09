@@ -13,6 +13,9 @@ export const K = 5;
 const E = K - 1;
 const MAX_W = 1024;
 const PATCH = K * K * 4; // bytes
+// Pattern amounts are kept in 2 RGBA planes, one texture each.
+export const PATTERN_SLOTS = 8;
+const PLANES = PATTERN_SLOTS / 4;
 
 // Barycentric weights of the 4 quad corners for every texel, matching how the
 // GPU interpolates over the two triangles (a,b,c) and (a,c,d).
@@ -71,9 +74,10 @@ export function buildRenderMesh(P, N, quads, tris, { PR, W, H, Q }) {
 
 // entry.paint: the color atlas, sRGB bytes (alpha unused).
 // entry.pattern: how much of each pattern covers a texel (see skin.js), made
-// only once a pattern is painted, as most paintings never use one. Colors
-// under a pattern are premultiplied: a texel fully covered by a pattern is
-// black in entry.paint.
+// only once a pattern is painted, as most paintings never use one. It is
+// PLANES atlases one after another, each the size of entry.paint, holding
+// patterns 0-3, 4-7, ... in their RGBA. Colors under a pattern are
+// premultiplied: a texel fully covered by a pattern is black in entry.paint.
 export function createPaint(entry, base) {
   const { W, H, Q } = entry.layout;
   const data = new Uint8Array(W * H * 4);
@@ -90,8 +94,17 @@ export function createPaint(entry, base) {
 // Returns true if the pattern atlas was just made.
 export function ensurePattern(entry) {
   if (entry.pattern) return false;
-  entry.pattern = new Uint8Array(entry.paint.length);
+  entry.pattern = new Uint8Array(entry.paint.length * PLANES);
   return true;
+}
+
+// Where pattern k of the texel whose first byte is at t sits in entry.pattern.
+const patIndex = (entry, t, k) => (k >> 2) * entry.paint.length + t + (k & 3);
+
+// The atlases of entry.pattern, one per texture.
+export function patternPlanes(entry) {
+  const n = entry.paint.length;
+  return Array.from({ length: PLANES }, (_, p) => entry.pattern.subarray(p * n, (p + 1) * n));
 }
 
 const markRows = (entry) => entry.dirtyRows.fill(1);
@@ -103,7 +116,7 @@ const markRows = (entry) => entry.dirtyRows.fill(1);
 export function beginRecord(entry) {
   return {
     kind: 'patches', id: ++entry.markId, ids: [], size: 0,
-    bytes: new Uint8Array(PATCH * 64), pattern: entry.pattern ? new Uint8Array(PATCH * 64) : null,
+    bytes: new Uint8Array(PATCH * 64), pattern: entry.pattern ? new Uint8Array(PATCH * PLANES * 64) : null,
   };
 }
 
@@ -129,21 +142,24 @@ function recordPatch(entry, rec, q) {
   const off = rec.ids.length * PATCH;
   rec.ids.push(q);
   copyPatch(entry.paint, rec.bytes, off, q, entry.layout);
-  if (rec.pattern) copyPatch(entry.pattern, rec.pattern, off, q, entry.layout);
+  if (rec.pattern) {
+    const planes = patternPlanes(entry);
+    for (let p = 0; p < PLANES; p++) copyPatch(planes[p], rec.pattern, (off * PLANES) + p * PATCH, q, entry.layout);
+  }
 }
 
 export function endRecord(rec) {
   if (!rec.ids.length) return null;
   const n = rec.ids.length * PATCH;
   rec.bytes = rec.bytes.slice(0, n);
-  if (rec.pattern) rec.pattern = rec.pattern.slice(0, n);
-  rec.size = 2 * n;
+  if (rec.pattern) rec.pattern = rec.pattern.slice(0, n * PLANES);
+  rec.size = n + (rec.pattern ? n * PLANES : 0);
   return rec;
 }
 
 export function fullRecord(entry) {
   const bytes = entry.paint.slice(), pattern = entry.pattern ? entry.pattern.slice() : null;
-  return { kind: 'full', bytes, pattern, size: bytes.length * (pattern ? 2 : 1) };
+  return { kind: 'full', bytes, pattern, size: bytes.length + (pattern ? pattern.length : 0) };
 }
 
 export function restore(entry, rec) {
@@ -155,14 +171,20 @@ export function restore(entry, rec) {
     return;
   }
   const { W, PR } = entry.layout;
+  const planes = pat ? patternPlanes(entry) : [];
   for (let n = 0; n < rec.ids.length; n++) {
     const q = rec.ids[n];
     const x0 = (q % PR) * K, y0 = Math.floor(q / PR) * K;
-    let off = n * PATCH;
-    for (let j = 0; j < K; j++, off += K * 4) {
+    for (let j = 0, off = n * PATCH; j < K; j++, off += K * 4) {
       const t = ((y0 + j) * W + x0) * 4;
       data.set(rec.bytes.subarray(off, off + K * 4), t);
-      if (pat) rec.pattern ? pat.set(rec.pattern.subarray(off, off + K * 4), t) : pat.fill(0, t, t + K * 4);
+    }
+    for (let p = 0; p < planes.length; p++) {
+      for (let j = 0, off = (n * PLANES + p) * PATCH; j < K; j++, off += K * 4) {
+        const t = ((y0 + j) * W + x0) * 4;
+        if (rec.pattern) planes[p].set(rec.pattern.subarray(off, off + K * 4), t);
+        else planes[p].fill(0, t, t + K * 4);
+      }
     }
     entry.dirtyRows[y0 / K] = 1;
   }
@@ -183,7 +205,8 @@ function speckle(x, y, z) {
 }
 
 // Paints a disc of `radius` around p, blending toward `target` by up to
-// `alpha`: [r,g,b] in sRGB bytes, then the amount of each pattern (0-255).
+// `alpha`: [r,g,b] in sRGB bytes, then the amount of each of the
+// PATTERN_SLOTS patterns (0-255).
 // A spray has a dotted edge; otherwise the edge is soft.
 export function stamp(entry, p, n, target, radius, rec, alpha = 1, spray = false) {
   const { positions: P, normals: N, quads, paint: data, pattern: pat, quadMark: mark } = entry;
@@ -191,7 +214,8 @@ export function stamp(entry, p, n, target, radius, rec, alpha = 1, spray = false
   const id = ++entry.markId;
   const band = Math.max(0.018, radius * 0.12), core = radius - band; // soft edge, ~2-4 texels
   const r2 = radius * radius;
-  const [tr, tg, tb, tz, ts, trb] = target;
+  const [tr, tg, tb] = target;
+  const PN = entry.paint.length;
   const px = p.x, py = p.y, pz = p.z, nx = n.x, ny = n.y, nz = n.z;
   let painted = false;
   forTrianglesNear(entry.grid, px, py, pz, radius, (tri) => {
@@ -241,9 +265,10 @@ export function stamp(entry, p, n, target, radius, rec, alpha = 1, spray = false
         data[ti + 1] = (data[ti + 1] + (tg - data[ti + 1]) * w + 0.5) | 0;
         data[ti + 2] = (data[ti + 2] + (tb - data[ti + 2]) * w + 0.5) | 0;
         if (pat) {
-          pat[ti] = (pat[ti] + (tz - pat[ti]) * w + 0.5) | 0;
-          pat[ti + 1] = (pat[ti + 1] + (ts - pat[ti + 1]) * w + 0.5) | 0;
-          pat[ti + 2] = (pat[ti + 2] + (trb - pat[ti + 2]) * w + 0.5) | 0;
+          for (let k = 0; k < PATTERN_SLOTS; k++) {
+            const pi = (k >> 2) * PN + ti + (k & 3);
+            pat[pi] = (pat[pi] + (target[3 + k] - pat[pi]) * w + 0.5) | 0;
+          }
         }
       }
     }
@@ -338,12 +363,12 @@ export function floodFill(entry, seed, target, ref, refPattern) {
   entry.twins ||= buildTwins(entry);
   const { twins, layout: { W, H } } = entry;
   const C = entry.paint, PT = entry.pattern;
-  // the 6 paint numbers of texel u before the fill
-  const old = (u, k) => (k < 3 ? ref[4 * u + k] : refPattern ? refPattern[4 * u + k - 3] : 0);
-  const S = PT ? 6 : 3;
-  const set = (u, k, v) => { if (k < 3) C[4 * u + k] = v; else PT[4 * u + k - 3] = v; };
+  // the paint numbers of texel u before the fill
+  const old = (u, k) => (k < 3 ? ref[4 * u + k] : refPattern ? refPattern[patIndex(entry, 4 * u, k - 3)] : 0);
+  const S = PT ? 3 + PATTERN_SLOTS : 3;
+  const set = (u, k, v) => { if (k < 3) C[4 * u + k] = v; else PT[patIndex(entry, 4 * u, k - 3)] = v; };
   const nb = new Int32Array(32);
-  const sp = [0, 1, 2, 3, 4, 5].map((k) => old(seed, k));
+  const sp = Array.from({ length: 3 + PATTERN_SLOTS }, (_, k) => old(seed, k));
   const d2 = (u) => { let d = 0; for (let k = 0; k < S; k++) d += (old(u, k) - sp[k]) ** 2; return d; };
   const tol = 0.035 * 255 * 255;
   const seen = new Uint8Array(W * H);
