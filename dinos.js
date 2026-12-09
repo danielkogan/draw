@@ -110,7 +110,7 @@ export const DINOS = {
     name: 'Трицератопс',
     credit: { text: 'Модель: wojciechmiedziocha, CC BY 4.0, изменена', url: 'https://sketchfab.com/3d-models/triceratops-dinosaur-87527079bad44917ab1b98a456b46c7e' },
     model: { file: 'models/triceratops-wm.glb', turn: 90, length: 5.6, relief: true },
-    eyes: [[2.2, 1.35, 0.05]],
+    eyes: [[2.048, 1.336, 0.04]],
   },
 
   stego: {
