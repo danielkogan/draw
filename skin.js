@@ -9,6 +9,10 @@
 // spray's own, so brush, fill, undo and edges work the same for every can.
 // Patterns are computed per pixel from the position on the body, so they
 // stay sharp however close the camera gets.
+//
+// A dino made from a model can bring its own relief instead of the scales: an
+// image laid out like the paint atlas with the model's normal in object space,
+// scaled by how much its creases are shaded (see tools/relief.mjs).
 
 import * as THREE from './vendor/three.module.js';
 
@@ -29,6 +33,10 @@ const PARS_FRAGMENT = /* glsl */ `
 uniform sampler2D patternMap;
 uniform sampler2D patternMap2;
 varying vec3 vObj;
+#ifdef RELIEF
+uniform sampler2D reliefMap;
+uniform mat3 normalMatrix;
+#endif
 
 vec3 hash3(vec3 p) {
   p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
@@ -188,6 +196,10 @@ vec3 bumpNormal(vec3 surfPos, vec3 n, vec2 dH, float faceDir) {
 const COLOR_FRAGMENT = /* glsl */ `
   float scaleH = 0.0;
   float scaleShade = 1.0;
+#ifdef RELIEF
+  vec3 relief = texture2D(reliefMap, vMapUv).rgb * 2.0 - 1.0;
+  scaleShade = clamp(length(relief), 0.0, 1.0);
+#else
   {
     vec3 x = vObj * ${SCALE_DENSITY.toFixed(1)};
     // Scales smaller than a few pixels would only flicker, so they fade out.
@@ -202,6 +214,7 @@ const COLOR_FRAGMENT = /* glsl */ `
       scaleShade = 1.0 - fade * (0.16 * smoothstep(0.8, 1.0, r) + 0.05 * c.z);
     }
   }
+#endif
   float pix = length(fwidth(vObj));
   vec4 pat = texture2D(patternMap, vMapUv);
   vec4 pat2 = texture2D(patternMap2, vMapUv);
@@ -222,14 +235,17 @@ const COLOR_FRAGMENT = /* glsl */ `
 const NO_PATTERN = new THREE.DataTexture(new Uint8Array(4), 1, 1);
 NO_PATTERN.needsUpdate = true;
 
-// map: the color texture. Returns the material and a setter for the two
-// pattern textures, which a dino only gets once a pattern is painted on it.
-export function makeSkinMaterial(map) {
+// map: the color texture; relief: the relief texture or null. Returns the
+// material and a setter for the two pattern textures, which a dino only gets
+// once a pattern is painted on it.
+export function makeSkinMaterial(map, relief) {
   const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.62, metalness: 0 });
   const patternMap = { value: NO_PATTERN }, patternMap2 = { value: NO_PATTERN };
+  if (relief) mat.defines = { ...mat.defines, RELIEF: '' };
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.patternMap = patternMap;
     shader.uniforms.patternMap2 = patternMap2;
+    if (relief) shader.uniforms.reliefMap = { value: relief };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\n' + PARS_VERTEX)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObj = position;');
@@ -237,9 +253,13 @@ export function makeSkinMaterial(map) {
       .replace('#include <common>', '#include <common>\n' + PARS_FRAGMENT)
       .replace('#include <color_fragment>', COLOR_FRAGMENT)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-  normal = bumpNormal(-vViewPosition, normal, vec2(dFdx(scaleH), dFdy(scaleH)) * ${SCALE_HEIGHT}, faceDirection);`);
+#ifdef RELIEF
+  normal = normalize(normalMatrix * relief) * faceDirection;
+#else
+  normal = bumpNormal(-vViewPosition, normal, vec2(dFdx(scaleH), dFdy(scaleH)) * ${SCALE_HEIGHT}, faceDirection);
+#endif`);
   };
-  mat.customProgramCacheKey = () => 'dino-skin-3';
+  mat.customProgramCacheKey = () => (relief ? 'dino-skin-relief-3' : 'dino-skin-3');
   const setPatternMaps = (ts) => {
     patternMap.value = ts?.[0] || NO_PATTERN;
     patternMap2.value = ts?.[1] || NO_PATTERN;

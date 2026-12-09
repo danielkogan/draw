@@ -163,7 +163,8 @@ async function makeEntry(id, data) {
   };
   paint.createPaint(entry, BASE_RGB);
   entry.texture = atlasTexture(entry, entry.paint, THREE.SRGBColorSpace);
-  const skin = makeSkinMaterial(entry.texture);
+  if (DINOS[id].model?.relief) entry.reliefTexture = await loadRelief(id, entry.layout);
+  const skin = makeSkinMaterial(entry.texture, entry.reliefTexture);
   entry.setPatternMaps = skin.setPatternMaps;
 
   const mesh = new THREE.Mesh(geom, skin.material);
@@ -185,6 +186,23 @@ async function makeEntry(id, data) {
   return entry;
 }
 
+// The dino's relief (see skin.js), or null if it can't be loaded: the dino then
+// just has smooth skin.
+async function loadRelief(id, { W, H }) {
+  try {
+    const texture = await new THREE.TextureLoader().loadAsync(`meshes/${id}-relief.png`);
+    if (texture.image.width !== W || texture.image.height !== H) throw new Error('relief does not match the mesh');
+    texture.colorSpace = THREE.NoColorSpace;
+    texture.flipY = false; // laid out like the atlas, row 0 at v = 0
+    texture.magFilter = texture.minFilter = THREE.LinearFilter;
+    texture.generateMipmaps = false; // mip levels would mix neighbouring patches
+    return texture;
+  } catch (err) {
+    console.warn(`no relief for ${id}:`, err);
+    return null;
+  }
+}
+
 const loadingEl = document.getElementById('loading');
 let loadToken = 0;
 
@@ -199,6 +217,7 @@ async function selectDino(id) {
     scene.remove(state.dino.mesh);
     state.dino.texture.dispose(); // frees GPU memory; uploaded again when shown
     state.dino.patternTextures?.forEach((t) => t.dispose());
+    state.dino.reliefTexture?.dispose();
     sceneChanged();
   }
   state.dino = null;
