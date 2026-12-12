@@ -425,6 +425,13 @@ export function fillAll(entry, color) {
   markRows(entry);
 }
 
+// Replaces all paint with rgba, laid out like the atlas; patterns are cleared.
+export function paintAll(entry, rgba) {
+  entry.paint.set(rgba);
+  entry.pattern?.fill(0);
+  markRows(entry);
+}
+
 // ---------- saving ----------
 
 // data: entry.paint or entry.pattern

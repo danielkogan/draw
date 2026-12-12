@@ -71,7 +71,7 @@ function shade({ normals: N, tangents: T, uvs: UV, indices: I }, { tri, b }, nma
 }
 
 // Bilinear, wrapping like glTF's default sampler. uv (0,0) is the image's top left.
-function sample({ width: w, height: h, channels: ch, data }, [u, v]) {
+export function sample({ width: w, height: h, channels: ch, data }, [u, v]) {
   const fx = u * w - 0.5, fy = v * h - 0.5;
   const x = Math.floor(fx), y = Math.floor(fy), ax = fx - x, ay = fy - y;
   const wrap = (i, n) => ((i % n) + n) % n;
@@ -87,7 +87,7 @@ function sample({ width: w, height: h, channels: ch, data }, [u, v]) {
 // Finds the model's triangle nearest to a point, preferring triangles that face
 // the same way as the dino there (so a texel on one side of a thin frill
 // doesn't take the other side's skin). Returns { tri, b: barycentrics, d2 }.
-function nearestOn({ positions: P, normals: N, indices: I }) {
+export function nearestOn({ positions: P, normals: N, indices: I }) {
   const CELL = 0.05;
   const cells = new Map();
   const key = (i, j, k) => `${i},${j},${k}`;

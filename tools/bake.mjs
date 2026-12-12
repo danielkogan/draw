@@ -8,7 +8,8 @@
 // A dino with `model` in dinos.js is made from a .glb file in models/ instead
 // of from parts (see tools/meshsdf.mjs). With `relief: true` the model's
 // normal and occlusion maps are baked to meshes/<id>-relief.png as well (see
-// tools/relief.mjs).
+// tools/relief.mjs), and with `colors: true` its own colors to
+// meshes/<id>-colors.png (see tools/colors.mjs).
 //
 // Paintings live in a texture laid out over the mesh, so a dino whose mesh
 // changes loses the paintings made on it. Only paintings from before that
@@ -20,6 +21,7 @@ import { DINOS, buildDino, meshSdf } from '../dinos.js';
 import { encodeMesh, decodeMesh } from '../meshfile.js';
 import { readGlb, placeModel, takeEyes, modelSdf } from './meshsdf.mjs';
 import { bakeRelief } from './relief.mjs';
+import { bakeColorsFor } from './colors.mjs';
 
 const root = new URL('../meshes/', import.meta.url);
 const args = process.argv.slice(2);
@@ -56,12 +58,13 @@ for (const id of ids.length ? ids : Object.keys(DINOS)) {
     writeFileSync(new URL(`${id}-relief.png`, root), mesh.relief);
     console.log(`  ${id}-relief.png ${(mesh.relief.length / 1024).toFixed(0)} KB`);
   }
+  if (DINOS[id].model?.colors) bakeColorsFor(id, DINOS[id], mesh);
   console.log(`${id.padEnd(9)} ${String(nv).padStart(6)} vertices ${String(mesh.indices.length / 3).padStart(7)} triangles ` +
     `${(bytes.length / 1024).toFixed(0).padStart(5)} KB  ${((performance.now() - t) / 1000).toFixed(1)} s`);
 }
 
 function buildModel(def) {
-  const { file, eyes: eyeMat, eyeBall, relief, ...place } = def.model;
+  const { file, eyes: eyeMat, eyeBall, relief, colors, ...place } = def.model;
   const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)));
   const P = glb.positions;
   if (def.model.relief && !(glb.normals && glb.tangents && glb.uvs)) throw new Error(`${file} lacks the normals, tangents or uvs a relief needs`);
