@@ -1,10 +1,10 @@
 {
-  "name": "Дино-раскраска",
-  "short_name": "Дино",
+  "name": "Dino Coloring",
+  "short_name": "Dino",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f3f1ec",
-  "theme_color": "#f3f1ec",
+  "background_color": "#2b2d30",
+  "theme_color": "#767c85",
   "icons": [{ "src": "icon.png", "sizes": "180x180", "type": "image/png" }]
 }

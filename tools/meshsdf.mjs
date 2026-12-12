@@ -15,9 +15,9 @@ const NORM = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 };
 
 // All triangles of the default scene, in world space, posed as the file is
 // (skinned meshes are skinned with the pose of their joints). `groups` says
-// which triangles came from which primitive: { material, first, count }.
-// normals, tangents (xyz + handedness) and uvs come along when every primitive
-// has them (else null), and texture(material, slot) gives the bytes of a
+// which triangles came from which primitive: { material, first, count, tangents }.
+// normals and uvs come along when every primitive has them, tangents (xyz +
+// handedness) when any has (zeros elsewhere; see `tangents` of its group), and texture(material, slot) gives the bytes of a
 // material's image, e.g. texture('skin', 'normalTexture').
 export function readGlb(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -66,7 +66,8 @@ export function readGlb(bytes) {
   for (const r of scene.nodes) visit(r, IDENTITY);
 
   const pos = [], nrm = [], tan = [], uvs = [], idx = [], groups = [];
-  let hasN = true, hasT = true, hasUv = true;
+  let hasN = true, hasT = false, hasUv = true;
+  const ownUvs = new Set(); // 'material/n' for uv sets that differ from the first
   world.forEach((W, ni) => {
     if (!W) return;
     const nd = g.nodes[ni];
@@ -86,7 +87,10 @@ export function readGlb(bytes) {
       const N = A.NORMAL !== undefined ? read(A.NORMAL) : null;
       const T = A.TANGENT !== undefined ? read(A.TANGENT) : null;
       const UV = A.TEXCOORD_0 !== undefined ? read(A.TEXCOORD_0) : null;
-      hasN &&= !!N; hasT &&= !!T; hasUv &&= !!UV;
+      hasN &&= !!N; hasT ||= !!T; hasUv &&= !!UV;
+      const material = g.materials?.[p.material]?.name || '';
+      for (let s = 1; A[`TEXCOORD_${s}`] !== undefined; s++)
+        if (read(A[`TEXCOORD_${s}`]).some((x, i) => Math.abs(x - UV[i]) > 1e-6)) ownUvs.add(`${material}/${s}`);
       const first = pos.length / 3;
       for (let v = 0; v < P.length / 3; v++) {
         const x = P[3 * v], y = P[3 * v + 1], z = P[3 * v + 2];
@@ -106,6 +110,7 @@ export function readGlb(bytes) {
         }
         if (N) nrm.push(...unit(normalMatrix(M), N[3 * v], N[3 * v + 1], N[3 * v + 2]));
         if (T) tan.push(...unit(M, T[4 * v], T[4 * v + 1], T[4 * v + 2]), T[4 * v + 3]);
+        else tan.push(0, 0, 0, 1);
         if (UV) uvs.push(UV[2 * v], UV[2 * v + 1]);
         if (J) {
           let ox = 0, oy = 0, oz = 0, ws = 0;
@@ -124,7 +129,7 @@ export function readGlb(bytes) {
         }
       }
       const I = p.indices !== undefined ? read(p.indices) : Float32Array.from({ length: P.length / 3 }, (_, i) => i);
-      groups.push({ material: g.materials?.[p.material]?.name || '', first: idx.length / 3, count: I.length / 3 });
+      groups.push({ material, first: idx.length / 3, count: I.length / 3, tangents: !!T });
       for (let i = 0; i < I.length; i++) idx.push(first + I[i]);
     }
   });
@@ -133,7 +138,7 @@ export function readGlb(bytes) {
     const m = (g.materials || []).find((x) => x.name === material);
     const ref = m && (m[slot] || m.pbrMetallicRoughness?.[slot]);
     if (!ref) return null;
-    if (ref.texCoord) throw new Error(`${slot} of ${material} uses a second set of uvs, which isn't supported`);
+    if (ref.texCoord && ownUvs.has(`${material}/${ref.texCoord}`)) throw new Error(`${slot} of ${material} uses a second set of uvs, which isn't supported`);
     const img = g.images[g.textures[ref.index].source];
     if (img.bufferView === undefined) throw new Error(`${slot} of ${material} is not inside the .glb`);
     const bv = g.bufferViews[img.bufferView];

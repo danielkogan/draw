@@ -12,16 +12,13 @@
 //
 // JPEG textures are turned into PNG with macOS's sips first.
 
-import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { atlasLayout, quadsFromTris, K, WT } from '../paint.js';
 import { decodeMesh } from '../meshfile.js';
-import { decodePng, encodePng } from './png.mjs';
+import { decodePng, encodePng, toPng } from './png.mjs';
 import { readGlb, placeModel } from './meshsdf.mjs';
-import { nearestOn, sample } from './relief.mjs';
+import { nearestOn, sample, fillAround, colorAt, frame, TAP } from './relief.mjs';
 
 // What texels outside the dino (the padding at the end of the atlas) get.
 const PAD = [251, 250, 247];
@@ -38,51 +35,42 @@ export function bakeColorsFor(id, def, mesh) {
   // the model's triangles without the eyes (as in takeEyes), and which
   // texture each one takes its color from
   const images = new Map(), tris = [], texOf = [];
+  const { scales } = def.model;
   for (const gr of glb.groups) {
     if (eyeMat && eyeMat.test(gr.material)) continue;
-    if (!images.has(gr.material)) images.set(gr.material, baseColor(glb, gr.material));
+    if (!images.has(gr.material)) images.set(gr.material, baseColor(glb, gr.material, scales));
     const img = images.get(gr.material);
     for (let k = 0; k < gr.count; k++) {
       tris.push(...glb.indices.subarray(3 * (gr.first + k), 3 * (gr.first + k) + 3));
       texOf.push(img);
     }
   }
-  const png = bakeColors(mesh, { ...glb, indices: new Uint32Array(tris) }, texOf);
+  // scales are already dark in the relief, and must not be so twice
+  const relief = scales ? decodePng(readFileSync(new URL(`../meshes/${id}-relief.png`, import.meta.url))) : null;
+  const png = bakeColors(mesh, { ...glb, indices: new Uint32Array(tris) }, texOf, relief);
   writeFileSync(new URL(`../meshes/${id}-colors.png`, import.meta.url), png);
   console.log(`  ${id}-colors.png ${(png.length / 1024).toFixed(0)} KB, baked in ${((performance.now() - t) / 1000).toFixed(1)} s`);
 }
 
 // The material's base color image (null if it has none: it stays white).
-function baseColor(glb, material) {
+function baseColor(glb, material, scales) {
   const bytes = glb.texture(material, 'baseColorTexture');
-  return bytes ? decodePng(toPng(bytes)) : null;
-}
-
-function toPng(bytes) {
-  if (bytes[0] === 0x89 && bytes[1] === 0x50) return bytes;
-  if (!(bytes[0] === 0xff && bytes[1] === 0xd8)) throw new Error('base color texture is neither PNG nor JPEG');
-  const dir = mkdtempSync(join(tmpdir(), 'dino-colors-'));
-  try {
-    writeFileSync(join(dir, 'in.jpg'), bytes);
-    execFileSync('sips', ['-s', 'format', 'png', join(dir, 'in.jpg'), '--out', join(dir, 'out.png')], { stdio: 'ignore' });
-    return readFileSync(join(dir, 'out.png'));
-  } catch (err) {
-    throw new Error(`could not turn a JPEG texture into PNG (sips is macOS only): ${err.message}`);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  if (!bytes) return null;
+  const image = decodePng(toPng(bytes));
+  return scales ? fillAround(image, glb, material) : image;
 }
 
 // mesh: the dino. model: placed like the dino, with uvs; texOf[t]: the
-// base color image of its triangle t. Returns PNG bytes, sRGB like the paint.
-export function bakeColors(mesh, model, texOf) {
+// base color image of its triangle t. relief: the dino's relief image if its
+// shading has to be taken out of the colors. Returns PNG bytes, sRGB like the paint.
+export function bakeColors(mesh, model, texOf, relief = null) {
   const tris = mesh.indices instanceof Uint32Array ? mesh.indices : new Uint32Array(mesh.indices);
   const quads = quadsFromTris(tris);
   const { PR, W, H, Q } = atlasLayout(quads.length / 4);
   const near = nearestOn(model);
   const out = new Uint8Array(W * H * 3);
   for (let i = 0; i < out.length; i++) out[i] = PAD[i % 3];
-  const MP = mesh.positions, MN = mesh.normals, UV = model.uvs, I = model.indices;
+  const MP = mesh.positions, MN = mesh.normals;
   const p = [0, 0, 0], n = [0, 0, 0];
 
   for (let q = 0; q < Q; q++) {
@@ -93,22 +81,33 @@ export function bakeColors(mesh, model, texOf) {
         const w = WT[4 * t + c], v = 3 * quads[4 * q + c];
         for (let a = 0; a < 3; a++) { p[a] += w * MP[v + a]; n[a] += w * MN[v + a]; }
       }
-      const { tri, b } = near(p, n);
-      const image = texOf[tri];
-      let rgb = [255, 255, 255];
-      if (image) {
-        const uv = [0, 0];
-        for (let k = 0; k < 3; k++) {
-          const v = I[3 * tri + k];
-          uv[0] += b[k] * UV[2 * v]; uv[1] += b[k] * UV[2 * v + 1];
+      let rgb;
+      if (relief) {
+        // the same spots the relief looked at, so that dividing undoes its shade
+        const [c, d] = frame(n);
+        rgb = [0, 0, 0];
+        for (const s of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const at = p.map((x, a) => x + TAP * (s[0] * c[a] + s[1] * d[a]));
+          colorAt(near(at, n), model, texOf).forEach((x, a) => { rgb[a] += x / 5; });
         }
-        rgb = sample(image, uv);
-      }
+        const shade = shadeAt(relief, PR, Q, q, t);
+        rgb = rgb.map((x) => 255 * Math.min(1, (x / 255) / shade ** (1 / 2.2)));
+      } else rgb = colorAt(near(p, n), model, texOf);
       const o = 3 * ((y0 + Math.floor(t / K)) * W + x0 + (t % K));
       for (let a = 0; a < 3; a++) out[o + a] = Math.round(rgb[a]);
     }
   }
   return encodePng(W, H, out);
+}
+
+// How light the relief is (0-1, linear) at texel t of quad q of the paint atlas.
+// Both atlases have their outer texels on the quad's edges.
+function shadeAt(relief, PR, Q, q, t) {
+  const R = relief.width / PR;
+  const x = (q % PR) * R + 0.5 + ((t % K) / (K - 1)) * (R - 1);
+  const y = Math.floor(q / PR) * R + 0.5 + (Math.floor(t / K) / (K - 1)) * (R - 1);
+  const v = sample(relief, [x / relief.width, y / relief.height]);
+  return Math.min(1, Math.hypot(...v.map((c) => (c / 255) * 2 - 1)));
 }
 
 // ---------- command line ----------

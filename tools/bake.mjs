@@ -20,7 +20,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { DINOS, buildDino, meshSdf } from '../dinos.js';
 import { encodeMesh, decodeMesh } from '../meshfile.js';
 import { readGlb, placeModel, takeEyes, modelSdf } from './meshsdf.mjs';
-import { bakeRelief } from './relief.mjs';
+import { bakeReliefFor } from './relief.mjs';
 import { bakeColorsFor } from './colors.mjs';
 
 const root = new URL('../meshes/', import.meta.url);
@@ -54,21 +54,18 @@ for (const id of ids.length ? ids : Object.keys(DINOS)) {
 
   const bytes = encodeMesh(mesh);
   writeFileSync(file, bytes);
-  if (mesh.relief) {
-    writeFileSync(new URL(`${id}-relief.png`, root), mesh.relief);
-    console.log(`  ${id}-relief.png ${(mesh.relief.length / 1024).toFixed(0)} KB`);
-  }
+  // the colors go second: with `scales` they need the relief
+  if (DINOS[id].model?.relief) bakeReliefFor(id, DINOS[id], mesh);
   if (DINOS[id].model?.colors) bakeColorsFor(id, DINOS[id], mesh);
   console.log(`${id.padEnd(9)} ${String(nv).padStart(6)} vertices ${String(mesh.indices.length / 3).padStart(7)} triangles ` +
     `${(bytes.length / 1024).toFixed(0).padStart(5)} KB  ${((performance.now() - t) / 1000).toFixed(1)} s`);
 }
 
 function buildModel(def) {
-  const { file, eyes: eyeMat, eyeBall, relief, colors, ...place } = def.model;
+  const { file, eyes: eyeMat, eyeBall, relief, scales, colors, ...place } = def.model;
   const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)));
   const P = glb.positions;
-  if (def.model.relief && !(glb.normals && glb.tangents && glb.uvs)) throw new Error(`${file} lacks the normals, tangents or uvs a relief needs`);
-  const { min, max } = placeModel(P, place, def.model.relief ? [[glb.normals, 3], [glb.tangents, 4]] : []);
+  const { min, max } = placeModel(P, place);
   let I = glb.indices, eyes = def.eyes || [];
   if (eyeMat) ({ indices: I, eyes } = takeEyes(P, I, glb.groups, eyeMat, eyeBall || eyeMat));
   const size = [0, 1, 2].map((a) => (max[a] - min[a]).toFixed(2)).join(' x ');
@@ -76,13 +73,5 @@ function buildModel(def) {
   const cell = def.cell || 0.025;
   const { sdf, normal, bounds } = modelSdf(P, I, cell);
   const mesh = meshSdf(sdf, { ...def, cell, bounds, normal, eyes });
-  if (relief) {
-    const t = performance.now();
-    const material = glb.groups[0].material;
-    const nmap = glb.texture(material, 'normalTexture');
-    if (!nmap) throw new Error(`${file}: material ${material} has no normal map for the relief`);
-    mesh.relief = bakeRelief(mesh, { ...glb, indices: I }, nmap, glb.texture(material, 'occlusionTexture'));
-    console.log(`  relief baked in ${((performance.now() - t) / 1000).toFixed(1)} s`);
-  }
   return mesh;
 }

@@ -11,10 +11,12 @@
 // stay sharp however close the camera gets.
 //
 // A dino made from a model can bring its own relief instead of the scales: an
-// image laid out like the paint atlas with the model's normal in object space,
-// scaled by how much its creases are shaded (see tools/relief.mjs).
+// image with a patch for every quad, like the paint atlas, that holds the
+// model's normal in object space, scaled by how much its creases are shaded (see
+// tools/relief.mjs). Its patches may be finer than the paint's.
 
 import * as THREE from './vendor/three.module.js';
+import { K } from './paint.js';
 
 // In the order of the pattern channels: the RGBA of the first pattern
 // texture, then of the second. At most PATTERN_SLOTS (paint.js).
@@ -36,6 +38,21 @@ varying vec3 vObj;
 #ifdef RELIEF
 uniform sampler2D reliefMap;
 uniform mat3 normalMatrix;
+
+// uv is in the paint atlas. Both atlases have the same patches, with the outer
+// texels on the patch's edges, but the relief's are RELIEF_PATCH texels wide.
+// pix is how much of the body one pixel covers.
+vec3 readRelief(vec2 uv, float pix) {
+  vec2 patches = vec2(textureSize(reliefMap, 0)) / RELIEF_PATCH;
+  vec2 t = uv * patches;
+  vec2 in01 = clamp((fract(t) * PAINT_PATCH - 0.5) / (PAINT_PATCH - 1.0), 0.0, 1.0);
+  // From afar, smaller mip levels. Down to 2 x 2 texels they never mix patches,
+  // as long as the spot read stays half a texel of that level off the edge.
+  float lod = clamp(log2(pix / RELIEF_TEXEL), 0.0, RELIEF_LODS);
+  float edge = 0.5 * exp2(ceil(lod));
+  vec2 at = clamp(0.5 + in01 * (RELIEF_PATCH - 1.0), edge, RELIEF_PATCH - edge);
+  return textureLod(reliefMap, (floor(t) + at / RELIEF_PATCH) / patches, lod).rgb * 2.0 - 1.0;
+}
 #endif
 
 vec3 hash3(vec3 p) {
@@ -196,8 +213,9 @@ vec3 bumpNormal(vec3 surfPos, vec3 n, vec2 dH, float faceDir) {
 const COLOR_FRAGMENT = /* glsl */ `
   float scaleH = 0.0;
   float scaleShade = 1.0;
+  float pix = length(fwidth(vObj));
 #ifdef RELIEF
-  vec3 relief = texture2D(reliefMap, vMapUv).rgb * 2.0 - 1.0;
+  vec3 relief = readRelief(vMapUv, pix);
   scaleShade = clamp(length(relief), 0.0, 1.0);
 #else
   {
@@ -215,7 +233,6 @@ const COLOR_FRAGMENT = /* glsl */ `
     }
   }
 #endif
-  float pix = length(fwidth(vObj));
   vec4 pat = texture2D(patternMap, vMapUv);
   vec4 pat2 = texture2D(patternMap2, vMapUv);
   vec3 paint = diffuseColor.rgb; // the color texture, read by map_fragment
@@ -241,7 +258,16 @@ NO_PATTERN.needsUpdate = true;
 export function makeSkinMaterial(map, relief) {
   const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.62, metalness: 0 });
   const patternMap = { value: NO_PATTERN }, patternMap2 = { value: NO_PATTERN };
-  if (relief) mat.defines = { ...mat.defines, RELIEF: '' };
+  if (relief) {
+    const patch = relief.userData.patch;
+    mat.defines = {
+      ...mat.defines, RELIEF: '',
+      PAINT_PATCH: K.toFixed(1), RELIEF_PATCH: patch.toFixed(1),
+      // the mesh's quads are some 0.025 wide
+      RELIEF_TEXEL: (0.025 / (patch - 1)).toFixed(6),
+      RELIEF_LODS: (relief.generateMipmaps ? Math.log2(patch) - 1 : 0).toFixed(1),
+    };
+  }
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.patternMap = patternMap;
     shader.uniforms.patternMap2 = patternMap2;
@@ -259,10 +285,50 @@ export function makeSkinMaterial(map, relief) {
   normal = bumpNormal(-vViewPosition, normal, vec2(dFdx(scaleH), dFdy(scaleH)) * ${SCALE_HEIGHT}, faceDirection);
 #endif`);
   };
-  mat.customProgramCacheKey = () => (relief ? 'dino-skin-relief-3' : 'dino-skin-3');
+  mat.customProgramCacheKey = () => (relief ? 'dino-skin-relief-4' : 'dino-skin-4');
   const setPatternMaps = (ts) => {
     patternMap.value = ts?.[0] || NO_PATTERN;
     patternMap2.value = ts?.[1] || NO_PATTERN;
   };
   return { material: mat, setPatternMaps };
+}
+
+// A picture of each pattern for its spray can, as data URLs in the order of
+// PATTERNS. Drawn by the same code as the skin, so a can shows what it sprays.
+export function patternSwatches(renderer, w, h) {
+  const which = { value: 0 };
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { which },
+    vertexShader: PARS_VERTEX + `void main() {
+      vObj = vec3(position.x * ${(w / h).toFixed(4)}, position.y, 0.3) * 0.9 + 2.0;
+      gl_Position = vec4(position.xy, 0.0, 1.0);
+    }`,
+    fragmentShader: PARS_FRAGMENT + `uniform int which;
+    void main() {
+      float pix = length(fwidth(vObj));
+      vec3 c;
+      ${PATTERNS.map((id, i) => `if (which == ${i}) c = ${id}Paint(vObj${id === 'rainbow' ? '' : ', pix'});`).join('\n      ')}
+      gl_FragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+    }`,
+    depthTest: false,
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+  quad.frustumCulled = false;
+  const scene = new THREE.Scene().add(quad), camera = new THREE.Camera();
+  const target = new THREE.WebGLRenderTarget(w, h);
+  const ctx = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d');
+  const img = ctx.createImageData(w, h);
+  const urls = PATTERNS.map((id, i) => {
+    which.value = i;
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    renderer.readRenderTargetPixels(target, 0, 0, w, h, img.data);
+    ctx.putImageData(img, 0, 0);
+    return ctx.canvas.toDataURL();
+  });
+  renderer.setRenderTarget(null);
+  target.dispose();
+  quad.geometry.dispose();
+  mat.dispose();
+  return urls;
 }

@@ -3,14 +3,13 @@ import { OrbitControls } from './vendor/controls/OrbitControls.js';
 import { DINOS } from './dinos.js';
 import { raycastGrid } from './grid.js';
 import * as paint from './paint.js';
-import { makeSkinMaterial, PATTERNS } from './skin.js';
+import { makeSkinMaterial, PATTERNS, patternSwatches } from './skin.js';
 
 const COLORS = [
-  '#e53935', '#fb8c00', '#fdd835',
-  '#7cb342', '#2e7d32', '#00897b',
-  '#29b6f6', '#1e5fc8', '#8e24aa',
-  '#f06292', '#ffe9a8', '#795548',
-  '#9e9e9e', '#222222', '#ffffff',
+  ['#ffffff', 'White'], ['#e53935', 'Red'], ['#fb8c00', 'Orange'], ['#fdd835', 'Yellow'],
+  ['#7cb342', 'Lime'], ['#2e7d32', 'Green'], ['#00897b', 'Teal'], ['#29b6f6', 'Sky blue'],
+  ['#1e5fc8', 'Blue'], ['#8e24aa', 'Purple'], ['#f06292', 'Pink'], ['#ffe9a8', 'Cream'],
+  ['#795548', 'Brown'], ['#9e9e9e', 'Grey'], ['#222222', 'Black'],
 ];
 const BASE_RGB = hexRGB('#fbfaf7');
 // What the brush sprays: [r,g,b] in sRGB bytes, then how much of each pattern.
@@ -32,27 +31,53 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 // The light and the dino never move, so the shadow only changes with the dino.
 renderer.shadowMap.autoUpdate = false;
 
+// A grey studio wall, lit from above and behind the dino, that runs down into a
+// dark floor. The noise keeps such a slow gradient from showing as bands.
+function studioBackdrop() {
+  const S = 512;
+  const ctx = Object.assign(document.createElement('canvas'), { width: S, height: S }).getContext('2d');
+  const wall = ctx.createLinearGradient(0, 0, 0, S);
+  for (const [at, color] of [[0, '#767c85'], [0.3, '#62676f'], [0.55, '#3f4246'], [0.68, '#2c2d30'], [1, '#37383b']]) wall.addColorStop(at, color);
+  ctx.fillStyle = wall;
+  ctx.fillRect(0, 0, S, S);
+  const glow = ctx.createRadialGradient(S / 2, S * 0.36, 0, S / 2, S * 0.36, S * 0.75);
+  glow.addColorStop(0, 'rgba(190, 200, 215, 0.16)');
+  glow.addColorStop(0.5, 'rgba(120, 130, 145, 0)');
+  glow.addColorStop(1, 'rgba(0, 0, 0, 0.32)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, S, S);
+  const img = ctx.getImageData(0, 0, S, S);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const n = (Math.random() - 0.5) * 3;
+    for (let k = 0; k < 3; k++) img.data[i + k] += n;
+  }
+  ctx.putImageData(img, 0, 0);
+  const texture = new THREE.CanvasTexture(ctx.canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#f3f1ec');
+scene.background = studioBackdrop();
 
 const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 200);
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0xcfc8bb, 1.9));
-const sun = new THREE.DirectionalLight(0xffffff, 1.9);
-sun.position.set(3, 9, 6);
+scene.add(new THREE.HemisphereLight(0xe4ebf8, 0x55545c, 1.45));
+const sun = new THREE.DirectionalLight(0xfffaf0, 2.5);
+sun.position.set(5, 8, 5);
 sun.castShadow = true;
 sun.shadow.mapSize.set(1024, 1024);
 Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 0.5, far: 30 });
-sun.shadow.radius = 6;
+sun.shadow.radius = 3;
 sun.shadow.bias = -0.0005;
 scene.add(sun);
-const rim = new THREE.DirectionalLight(0xffffff, 0.6);
+const rim = new THREE.DirectionalLight(0xc3d2ff, 1.6);
 rim.position.set(-5, 3, -6);
 scene.add(rim);
 
 const ground = new THREE.Mesh(
   new THREE.PlaneGeometry(1, 1),
-  new THREE.ShadowMaterial({ opacity: 0.13 }),
+  new THREE.ShadowMaterial({ opacity: 0.6 }),
 );
 ground.rotation.x = -Math.PI / 2;
 ground.receiveShadow = true;
@@ -188,14 +213,19 @@ async function makeEntry(id, data) {
 
 // The dino's relief (see skin.js), or null if it can't be loaded: the dino then
 // just has smooth skin.
-async function loadRelief(id, { W, H }) {
+async function loadRelief(id, { H, PR }) {
   try {
     const texture = await new THREE.TextureLoader().loadAsync(`meshes/${id}-relief.png`);
-    if (texture.image.width !== W || texture.image.height !== H) throw new Error('relief does not match the mesh');
+    const { width, height } = texture.image;
+    const patch = width / PR; // its texels per quad, as paint.K is for the paint
+    if (!Number.isInteger(patch) || height !== (H / paint.K) * patch) throw new Error('relief does not match the mesh');
+    texture.userData.patch = patch;
     texture.colorSpace = THREE.NoColorSpace;
     texture.flipY = false; // laid out like the atlas, row 0 at v = 0
-    texture.magFilter = texture.minFilter = THREE.LinearFilter;
-    texture.generateMipmaps = false; // mip levels would mix neighbouring patches
+    texture.magFilter = THREE.LinearFilter;
+    // mip levels only keep patches apart if their size is a power of 2 (see skin.js)
+    texture.generateMipmaps = patch % 8 === 0;
+    texture.minFilter = texture.generateMipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
     return texture;
   } catch (err) {
     console.warn(`no relief for ${id}:`, err);
@@ -225,11 +255,11 @@ let loadToken = 0;
 
 async function selectDino(id) {
   const token = ++loadToken;
-  document.querySelectorAll('#dinos button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
-  const credit = document.getElementById('credit');
-  credit.hidden = !DINOS[id].credit;
+  document.querySelectorAll('#dinos button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.id === id);
+    if (b.dataset.id === id) b.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+  });
   document.getElementById('colors').hidden = !DINOS[id].model?.colors;
-  if (DINOS[id].credit) { credit.textContent = DINOS[id].credit.text; credit.href = DINOS[id].credit.url; }
   try { localStorage.setItem(STORE_KEY + 'last', id); } catch {}
   if (state.dino) {
     scene.remove(state.dino.mesh);
@@ -263,29 +293,33 @@ function fitGround(box) {
   ground.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
 }
 
-// Free area between the UI panels; the camera is centered and fitted to it.
+// Free area between the dino picker and the spray cans; the camera is centered
+// and fitted to it.
 function freeArea() {
   const w = window.innerWidth, h = window.innerHeight;
-  const left = document.getElementById('palette').getBoundingClientRect().right;
-  const right = document.getElementById('tools').getBoundingClientRect().left;
-  const top = document.getElementById('dinos').getBoundingClientRect().bottom;
-  const x0 = left + 8, x1 = right - 8, y0 = top + 8, y1 = h - 12;
-  if (x1 - x0 < w * 0.3) return { x0: 0, x1: w, y0, y1, w, h };
-  return { x0, x1, y0, y1, w, h };
+  const y0 = document.getElementById('dinos').getBoundingClientRect().bottom + 12;
+  const y1 = document.getElementById('bench').getBoundingClientRect().top;
+  return { x0: 16, x1: w - 16, y0, y1: Math.max(y1, y0 + 80), w, h };
 }
 
 function fitCamera(box) {
   const a = freeArea();
   camera.setViewOffset(a.w, a.h, a.w / 2 - (a.x0 + a.x1) / 2, a.h / 2 - (a.y0 + a.y1) / 2, a.w, a.h);
   const center = box.getCenter(new THREE.Vector3());
-  const size = box.getSize(new THREE.Vector3());
-  const radius = size.length() / 2;
+  const radius = box.getSize(new THREE.Vector3()).length() / 2;
   const tv = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
   const tanV = tv * (a.y1 - a.y0) / a.h;
   const tanH = tv * camera.aspect * (a.x1 - a.x0) / a.w;
-  const sinOf = (t) => t / Math.sqrt(1 + t * t);
-  const dist = Math.max(radius / sinOf(tanV), radius / sinOf(tanH)) * 0.92;
   const dir = new THREE.Vector3(0.35, 0.28, 1).normalize();
+  const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize();
+  const up = dir.clone().cross(right);
+  // the nearest the camera can be with every corner of the box in the free area
+  let dist = 0;
+  const p = new THREE.Vector3();
+  for (let i = 0; i < 8; i++) {
+    p.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(center);
+    dist = Math.max(dist, p.dot(dir) + Math.max(Math.abs(p.dot(right)) / tanH, Math.abs(p.dot(up)) / tanV));
+  }
   controls.target.copy(center);
   camera.position.copy(center).addScaledVector(dir, dist);
   controls.minDistance = radius * 0.6;
@@ -480,9 +514,22 @@ for (const [id, def] of Object.entries(DINOS)) {
   dinosNav.appendChild(b);
 }
 
-const swatches = document.getElementById('swatches');
+// The shelf: a can for every color, then every pattern, then a color of your own.
+const cansEl = document.getElementById('cans');
+function addCan(tag, name, css) {
+  const el = document.createElement(tag);
+  el.className = 'can';
+  el.style.setProperty('--paint', css);
+  el.setAttribute('aria-label', name);
+  el.innerHTML = '<span class="slot"><span class="tin"><span class="nozzle"></span><span class="dome"></span>'
+    + '<span class="body"></span><span class="cap"></span></span></span><span class="name"><b></b></span>';
+  el.querySelector('b').textContent = name;
+  cansEl.appendChild(el);
+  return el;
+}
 function pick(el, brushCss) {
-  document.querySelectorAll('.swatch').forEach((s) => s.classList.toggle('on', s === el));
+  for (const c of cansEl.children) c.classList.toggle('on', c === el);
+  el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
   document.documentElement.style.setProperty('--brush', brushCss);
   if (state.tool === 'eraser' || state.tool === 'rotate') setTool('brush');
 }
@@ -491,37 +538,41 @@ function setColor(hex, el) {
   pick(el, hex);
 }
 // A pattern covers what is under it, so its color part is black (see skin.js).
-function setPattern(index, el) {
+function setPattern(index, el, css) {
   state.target = [0, 0, 0, ...NO_PATTERNS];
   state.target[3 + index] = 255;
-  pick(el, getComputedStyle(el).backgroundImage);
+  pick(el, css);
 }
-for (const hex of COLORS) {
-  const b = document.createElement('button');
-  b.className = 'swatch';
-  b.style.background = hex;
-  b.setAttribute('aria-label', hex);
-  b.onclick = () => setColor(hex, b);
-  swatches.appendChild(b);
+for (const [hex, name] of COLORS) {
+  const el = addCan('button', name, hex);
+  el.onclick = () => setColor(hex, el);
 }
 const PATTERN_NAMES = {
-  zebra: 'Зебра', sand: 'Песок', rainbow: 'Радуга', leopard: 'Леопард',
-  giraffe: 'Жираф', jungle: 'Джунгли', lava: 'Лава', space: 'Космос',
+  zebra: 'Zebra', sand: 'Sand', rainbow: 'Rainbow', leopard: 'Leopard',
+  giraffe: 'Giraffe', jungle: 'Jungle', lava: 'Lava', space: 'Space',
 };
-const patternsEl = document.getElementById('patterns');
-PATTERNS.forEach((id, i) => {
-  const b = document.createElement('button');
-  b.className = 'swatch pattern ' + id;
-  b.setAttribute('aria-label', PATTERN_NAMES[id]);
-  b.onclick = () => setPattern(i, b);
-  patternsEl.appendChild(b);
+patternSwatches(renderer, 72, 160).forEach((url, i) => {
+  const css = `url(${url})`;
+  const el = addCan('button', PATTERN_NAMES[PATTERNS[i]], css);
+  el.onclick = () => setPattern(i, el, css);
 });
-const custom = document.getElementById('customColor');
+const customCan = addCan('label', 'Your color', '#d9dbdf');
+customCan.classList.add('custom');
+const custom = Object.assign(document.createElement('input'), { type: 'color', id: 'customColor', value: '#3fa7d6' });
+custom.setAttribute('aria-label', 'Your color');
+customCan.appendChild(custom);
 custom.addEventListener('input', () => {
-  custom.parentElement.style.background = custom.value;
-  setColor(custom.value, custom.parentElement);
+  customCan.style.setProperty('--paint', custom.value);
+  setColor(custom.value, customCan);
 });
-setColor(COLORS[0], swatches.firstChild);
+setColor(COLORS[1][0], cansEl.children[1]);
+
+// A mouse wheel only scrolls down, and these two rows only go sideways.
+for (const row of [cansEl, dinosNav]) {
+  row.addEventListener('wheel', (e) => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) row.scrollLeft += e.deltaY;
+  }, { passive: true });
+}
 
 function setTool(tool) {
   state.tool = tool;
@@ -570,7 +621,11 @@ document.getElementById('clear').onclick = () => {
 
 document.getElementById('save').onclick = async () => {
   draw(); // the canvas can only be read right after drawing
-  const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+  // without the strip that lies under the shelf
+  const shown = document.getElementById('bench').getBoundingClientRect().top / canvas.clientHeight;
+  const picture = Object.assign(document.createElement('canvas'), { width: canvas.width, height: Math.round(canvas.height * shown) });
+  picture.getContext('2d').drawImage(canvas, 0, 0);
+  const blob = await new Promise((r) => picture.toBlob(r, 'image/png'));
   const name = `dino-${state.dino?.id || 'art'}-${Date.now()}.png`;
   const file = new File([blob], name, { type: 'image/png' });
   if (navigator.canShare?.({ files: [file] })) {
@@ -582,6 +637,28 @@ document.getElementById('save').onclick = async () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 };
+
+// Who made the models (CC BY asks for it to be reachable from the app).
+const credits = document.getElementById('credits');
+for (const { name, credit } of Object.values(DINOS)) {
+  if (!credit) continue;
+  const link = (text, href) => Object.assign(document.createElement('a'), { textContent: text, href, target: '_blank', rel: 'noopener' });
+  const li = document.createElement('li');
+  li.append(name + ': ', link(credit.title, credit.url), ' by ', link(credit.author, credit.authorUrl));
+  credits.querySelector('ul').append(li);
+}
+const aboutButton = document.getElementById('about');
+function closeCredits() {
+  credits.hidden = true;
+  aboutButton.focus({ preventScroll: true });
+}
+aboutButton.onclick = () => {
+  credits.hidden = false;
+  document.getElementById('creditsClose').focus();
+};
+document.getElementById('creditsClose').onclick = closeCredits;
+credits.addEventListener('click', (e) => { if (e.target === credits) closeCredits(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !credits.hidden) closeCredits(); });
 
 // block page gestures (pinch-zoom, double-tap zoom) on iPad
 document.addEventListener('gesturestart', (e) => e.preventDefault());
