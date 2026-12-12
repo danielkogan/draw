@@ -116,7 +116,8 @@ aside, nav {
   padding-top: var(--gap);
   border-top: 1px solid rgba(0, 0, 0, 0.08);
 }
-#patterns .custom { order: 1; grid-column: 1 / -1; width: 100%; height: 44px; }
+/* the 9th cell, after the 8 patterns */
+#patterns .custom { order: 1; }
 .swatch.pattern.zebra {
   background: repeating-linear-gradient(60deg, #111 0 7px, #f2f2f2 7px 14px);
 }
@@ -128,6 +129,40 @@ aside, nav {
 }
 .swatch.pattern.rainbow {
   background: linear-gradient(160deg, #ff3b3b, #ffb300, #ffee32, #3ddc5b, #2fa8ff, #8a4dff);
+}
+.swatch.pattern.leopard {
+  background:
+    radial-gradient(circle, #c47f3a 0 3px, #1e120a 3.5px 5.5px, transparent 6px) 0 0 / 22px 22px,
+    radial-gradient(circle, #c47f3a 0 2.5px, #1e120a 3px 5px, transparent 5.5px) 11px 11px / 22px 22px,
+    #f2c473;
+}
+.swatch.pattern.giraffe {
+  background:
+    radial-gradient(closest-side, #9a5320 70%, #f6ead0 76%) 0 0 / 19px 17px,
+    #f6ead0;
+}
+.swatch.pattern.jungle {
+  background:
+    radial-gradient(ellipse 9px 6px at 30% 35%, #1f3312 90%, transparent 100%),
+    radial-gradient(ellipse 10px 7px at 70% 70%, #1f3312 90%, transparent 100%),
+    radial-gradient(ellipse 13px 9px at 68% 28%, #6b5530 90%, transparent 100%),
+    radial-gradient(ellipse 14px 10px at 28% 72%, #4a7a2b 90%, transparent 100%),
+    #9aae55;
+}
+.swatch.pattern.lava {
+  background:
+    radial-gradient(circle, #3a2e2b 55%, #ff5a0a 68%, #ffd23f 74%) 0 0 / 20px 18px,
+    #ffb020;
+}
+.swatch.pattern.space {
+  background:
+    radial-gradient(circle at 25% 30%, #fff 0 1.2px, transparent 1.8px),
+    radial-gradient(circle at 70% 22%, #fff 0 1px, transparent 1.6px),
+    radial-gradient(circle at 60% 65%, #fff 0 1.4px, transparent 2px),
+    radial-gradient(circle at 30% 78%, #fff 0 0.9px, transparent 1.5px),
+    radial-gradient(circle at 70% 60%, rgba(60, 130, 230, 0.8), transparent 45%),
+    radial-gradient(circle at 35% 40%, rgba(150, 40, 170, 0.9), transparent 55%),
+    #0b0824;
 }
 
 /* ---- tools ---- */

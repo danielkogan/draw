@@ -1,12 +1,12 @@
 // The dino's skin: scales drawn in the shader on top of the paint, and the
-// patterned spray paints (zebra, sand, rainbow).
+// patterned spray paints (zebra, sand, rainbow, leopard, ...).
 //
-// Paint is 6 numbers per texel of the paint atlas (see paint.js): a solid
+// Paint is 3 + 8 numbers per texel of the paint atlas (see paint.js): a solid
 // color, premultiplied by how much of the texel it covers, in the color
-// texture, and how much each pattern covers, in the pattern texture. The
+// texture, and how much each pattern covers, in the two pattern textures. The
 // shader adds them up: color + zebra * zebra(p) + sand * sand(p) + ...
-// Spraying anything is then a plain blend of those 6 numbers toward the
-// spray's own 6, so brush, fill, undo and edges work the same for every can.
+// Spraying anything is then a plain blend of those numbers toward the
+// spray's own, so brush, fill, undo and edges work the same for every can.
 // Patterns are computed per pixel from the position on the body, so they
 // stay sharp however close the camera gets.
 //
@@ -16,7 +16,9 @@
 
 import * as THREE from './vendor/three.module.js';
 
-export const PATTERNS = ['zebra', 'sand', 'rainbow'];
+// In the order of the pattern channels: the RGBA of the first pattern
+// texture, then of the second. At most PATTERN_SLOTS (paint.js).
+export const PATTERNS = ['zebra', 'sand', 'rainbow', 'leopard', 'giraffe', 'jungle', 'lava', 'space'];
 
 // Scales per unit of length; the dinos are about 5-7 units long.
 const SCALE_DENSITY = 18;
@@ -29,6 +31,7 @@ varying vec3 vObj;
 
 const PARS_FRAGMENT = /* glsl */ `
 uniform sampler2D patternMap;
+uniform sampler2D patternMap2;
 varying vec3 vObj;
 #ifdef RELIEF
 uniform sampler2D reliefMap;
@@ -99,6 +102,86 @@ vec3 rainbowPaint(vec3 p) {
   return toLinear(mix(vec3(1.0), c, 0.88));
 }
 
+// A little noise to make cell borders wobble like they grew, not got drawn.
+vec3 wobble(vec3 p, float f) {
+  return vec3(vnoise(p * f), vnoise(p * f + 5.2), vnoise(p * f + 9.7)) - 0.5;
+}
+
+// Rosettes: broken dark rings around darker tan, and some plain spots.
+vec3 leopardPaint(vec3 p, float pix) {
+  const float SC = 4.2;
+  vec3 x = p * SC + 0.7 * wobble(p, 2.3);
+  vec3 c = scaleCells(x);
+  float aa = SC * pix * 1.5 + 0.015;
+  vec3 col = mix(toLinear(vec3(0.95, 0.77, 0.43)), toLinear(vec3(0.99, 0.90, 0.68)), 0.6 * smoothstep(0.35, 0.75, fbm(p * 1.4)));
+  float d = c.x + 0.1 * (vnoise(x * 3.3) - 0.5);
+  float r = 0.42 + 0.08 * fract(c.z * 7.0);
+  if (c.z < 0.25) {
+    // a small solid spot
+    float r2 = 0.55 * r;
+    return mix(col, toLinear(vec3(0.10, 0.06, 0.03)), smoothstep(r2 + aa, r2 - aa, d));
+  }
+  float inside = smoothstep(r - 0.13 + aa, r - 0.13 - aa, d);
+  col = mix(col, toLinear(vec3(0.78, 0.50, 0.22)), inside);
+  float ring = smoothstep(r + aa, r - aa, d) * smoothstep(r - 0.15 - aa, r - 0.15 + aa, d);
+  ring *= smoothstep(0.28, 0.4, vnoise(x * 2.6 + 3.0)); // gaps in the ring
+  return mix(col, toLinear(vec3(0.10, 0.06, 0.03)), ring);
+}
+
+// Brown patches parted by a net of cream lines.
+vec3 giraffePaint(vec3 p, float pix) {
+  const float SC = 3.0;
+  vec3 x = p * SC + 0.45 * wobble(p, 3.1);
+  vec3 c = scaleCells(x);
+  float e = c.y - c.x; // 0 on the border between two patches
+  float aa = SC * pix * 2.0 + 0.02;
+  vec3 brown = toLinear(mix(vec3(0.66, 0.36, 0.13), vec3(0.47, 0.23, 0.08), c.z));
+  brown *= 0.85 + 0.3 * fbm(p * 7.0);
+  return mix(toLinear(vec3(0.97, 0.91, 0.77)), brown, smoothstep(0.15 - aa, 0.15 + aa, e));
+}
+
+// Camouflage of the jungle: blobs of greens and mud.
+vec3 junglePaint(vec3 p, float pix) {
+  float aa = 2.5 * pix + 0.006;
+  vec3 c = toLinear(vec3(0.60, 0.68, 0.33));
+  c = mix(c, toLinear(vec3(0.30, 0.47, 0.17)), smoothstep(0.5 - aa, 0.5 + aa, fbm(p * 1.9)));
+  c = mix(c, toLinear(vec3(0.45, 0.35, 0.19)), smoothstep(0.57 - aa, 0.57 + aa, fbm(p * 2.4 + 11.0)));
+  c = mix(c, toLinear(vec3(0.12, 0.20, 0.09)), smoothstep(0.6 - aa, 0.6 + aa, fbm(p * 3.0 + 23.0)));
+  return c;
+}
+
+// Dark cooled rock split by glowing cracks.
+vec3 lavaPaint(vec3 p, float pix) {
+  const float SC = 3.6;
+  vec3 x = p * SC + 0.6 * wobble(p, 2.7);
+  vec3 c = scaleCells(x);
+  float e = c.y - c.x;
+  float aa = SC * pix * 2.0 + 0.015;
+  vec3 rock = toLinear(mix(vec3(0.15, 0.12, 0.12), vec3(0.27, 0.21, 0.19), c.z)) * (0.75 + 0.5 * fbm(p * 6.0));
+  float glow = 1.0 - smoothstep(0.0, 0.32, e);
+  vec3 col = mix(rock, toLinear(vec3(0.80, 0.16, 0.02)), glow * glow * 0.85);
+  float crack = 1.0 - smoothstep(0.05 - aa, 0.05 + aa, e);
+  vec3 hot = mix(toLinear(vec3(1.0, 0.32, 0.02)), toLinear(vec3(1.0, 0.86, 0.25)), 1.0 - smoothstep(0.0, 0.035, e));
+  return mix(col, hot, crack);
+}
+
+// Night sky: nebulas and stars.
+vec3 spacePaint(vec3 p, float pix) {
+  float n = fbm(p * 1.1 + 1.6 * fbm(p * 1.7));
+  vec3 c = mix(toLinear(vec3(0.04, 0.03, 0.14)), toLinear(vec3(0.33, 0.10, 0.50)), smoothstep(0.38, 0.78, n));
+  c = mix(c, toLinear(vec3(0.16, 0.45, 0.85)), 0.7 * smoothstep(0.58, 0.85, fbm(p * 2.0 + 30.0)));
+  c = mix(c, toLinear(vec3(0.95, 0.40, 0.65)), 0.45 * smoothstep(0.66, 0.9, fbm(p * 2.6 + 50.0)));
+  // a star in some cells of a grid, faded out when they get smaller than a pixel
+  const float SC = 20.0;
+  vec3 g = p * SC;
+  vec3 h = hash3(floor(g));
+  float d = length(fract(g) - 0.25 - 0.5 * h);
+  float r = 0.06 + 0.09 * h.y;
+  float aa = SC * pix + 0.01;
+  float star = step(0.7, h.z) * (1.0 - smoothstep(r - aa * 0.5, r + aa, d)) * (1.0 - smoothstep(0.35, 0.8, SC * pix));
+  return mix(c, vec3(1.0, 0.97, 0.88), star);
+}
+
 // Bump mapping from a height given per pixel (Mikkelsen 2010), with the
 // height in object units so the scales keep their size at any zoom.
 vec3 bumpNormal(vec3 surfPos, vec3 n, vec2 dH, float faceDir) {
@@ -133,27 +216,35 @@ const COLOR_FRAGMENT = /* glsl */ `
   }
 #endif
   float pix = length(fwidth(vObj));
-  vec3 pat = texture2D(patternMap, vMapUv).rgb;
+  vec4 pat = texture2D(patternMap, vMapUv);
+  vec4 pat2 = texture2D(patternMap2, vMapUv);
   vec3 paint = diffuseColor.rgb; // the color texture, read by map_fragment
   if (pat.x > 0.002) paint += pat.x * zebraPaint(vObj, pix);
   if (pat.y > 0.002) paint += pat.y * sandPaint(vObj, pix);
   if (pat.z > 0.002) paint += pat.z * rainbowPaint(vObj);
+  if (pat.w > 0.002) paint += pat.w * leopardPaint(vObj, pix);
+  if (pat2.x > 0.002) paint += pat2.x * giraffePaint(vObj, pix);
+  if (pat2.y > 0.002) paint += pat2.y * junglePaint(vObj, pix);
+  if (pat2.z > 0.002) paint += pat2.z * lavaPaint(vObj, pix);
+  if (pat2.w > 0.002) paint += pat2.w * spacePaint(vObj, pix);
   diffuseColor.rgb = paint * scaleShade;
 `;
 
 // No patterns painted yet: every texel reads as none.
+// (DataTexture's default is RGBA, so alpha is 0 too.)
 const NO_PATTERN = new THREE.DataTexture(new Uint8Array(4), 1, 1);
 NO_PATTERN.needsUpdate = true;
 
 // map: the color texture; relief: the relief texture or null. Returns the
-// material and a setter for the pattern texture, which a dino only gets once a
-// pattern is painted on it.
+// material and a setter for the two pattern textures, which a dino only gets
+// once a pattern is painted on it.
 export function makeSkinMaterial(map, relief) {
   const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.62, metalness: 0 });
-  const patternMap = { value: NO_PATTERN };
+  const patternMap = { value: NO_PATTERN }, patternMap2 = { value: NO_PATTERN };
   if (relief) mat.defines = { ...mat.defines, RELIEF: '' };
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.patternMap = patternMap;
+    shader.uniforms.patternMap2 = patternMap2;
     if (relief) shader.uniforms.reliefMap = { value: relief };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\n' + PARS_VERTEX)
@@ -168,6 +259,10 @@ export function makeSkinMaterial(map, relief) {
   normal = bumpNormal(-vViewPosition, normal, vec2(dFdx(scaleH), dFdy(scaleH)) * ${SCALE_HEIGHT}, faceDirection);
 #endif`);
   };
-  mat.customProgramCacheKey = () => (relief ? 'dino-skin-relief' : 'dino-skin-2');
-  return { material: mat, setPatternMap: (t) => { patternMap.value = t || NO_PATTERN; } };
+  mat.customProgramCacheKey = () => (relief ? 'dino-skin-relief-3' : 'dino-skin-3');
+  const setPatternMaps = (ts) => {
+    patternMap.value = ts?.[0] || NO_PATTERN;
+    patternMap2.value = ts?.[1] || NO_PATTERN;
+  };
+  return { material: mat, setPatternMaps };
 }
