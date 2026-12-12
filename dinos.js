@@ -86,12 +86,12 @@ function leg(pts, kHip, kJoint) {
 export const DINOS = {
   // "Tyrannosaurus rex – Animated" by Animal Animator, CC BY 4.0 (see README)
   trex: {
-    name: 'Тираннозавр',
-    credit: { text: 'Модель: Animal Animator, CC BY 4.0, изменена', url: 'https://animalanimator.com/free-3d-animated-t-rex-reference/' },
-    model: { file: 'models/trex-aa.glb', turn: 90, length: 6.8, eyes: /^Eye_/, eyeBall: /^Eye_Baked/, colors: true },
+    name: 'T-rex',
+    credit: { title: 'Tyrannosaurus rex – Animated', url: 'https://sketchfab.com/3d-models/tyrannosaurus-rex-animated-3f39bdd3b5ee4e9494700c6addf51c23', author: 'Animal Animator', authorUrl: 'https://animalanimator.com/free-3d-animated-t-rex-reference/' },
+    model: { file: 'models/trex-aa.glb', turn: 90, length: 6.8, eyes: /^Eye_/, eyeBall: /^Eye_Baked/, relief: true, scales: true, colors: true },
   },
   brachio: {
-    name: 'Брахиозавр',
+    name: 'Brachiosaurus',
     bounds: [[-4.45, -0.1, -1.05], [3.0, 5.85, 1.05]],
     eyes: [[2.62, 5.47, 0.05]],
     parts: () => [
@@ -107,14 +107,14 @@ export const DINOS = {
 
   // "Triceratops dinosaur" by wojciechmiedziocha, CC BY 4.0 (see README)
   trike: {
-    name: 'Трицератопс',
-    credit: { text: 'Модель: wojciechmiedziocha, CC BY 4.0, изменена', url: 'https://sketchfab.com/3d-models/triceratops-dinosaur-87527079bad44917ab1b98a456b46c7e' },
+    name: 'Triceratops',
+    credit: { title: 'Triceratops dinosaur', url: 'https://sketchfab.com/3d-models/triceratops-dinosaur-87527079bad44917ab1b98a456b46c7e', author: 'wojciechmiedziocha', authorUrl: 'https://sketchfab.com/wojciechmiedziocha' },
     model: { file: 'models/triceratops-wm.glb', turn: 90, length: 5.6, relief: true, colors: true },
     eyes: [[2.048, 1.336, 0.04]],
   },
 
   stego: {
-    name: 'Стегозавр',
+    name: 'Stegosaurus',
     bounds: [[-3.4, -0.1, -1.0], [2.35, 3.25, 1.0]],
     eyes: [[1.98, 1.0, 0.045]],
     parts: () => {
@@ -138,7 +138,7 @@ export const DINOS = {
   },
 
   ankylo: {
-    name: 'Анкилозавр',
+    name: 'Ankylosaurus',
     bounds: [[-3.6, -0.1, -1.3], [2.2, 1.9, 1.3]],
     eyes: [[1.75, 0.98, 0.045]],
     parts: () => {
@@ -161,7 +161,7 @@ export const DINOS = {
   },
 
   parasaur: {
-    name: 'Паразавролоф',
+    name: 'Parasaurolophus',
     bounds: [[-3.6, -0.1, -1.0], [2.6, 3.6, 1.0]],
     eyes: [[1.72, 2.82, 0.05]],
     parts: () => [
@@ -179,7 +179,7 @@ export const DINOS = {
   },
 
   spino: {
-    name: 'Спинозавр',
+    name: 'Spinosaurus',
     bounds: [[-4.2, -0.1, -1.0], [3.1, 3.8, 1.0]],
     eyes: [[1.95, 2.25, 0.05]],
     parts: () => [
@@ -197,7 +197,7 @@ export const DINOS = {
   },
 
   raptor: {
-    name: 'Велоцираптор',
+    name: 'Velociraptor',
     bounds: [[-3.2, -0.1, -0.7], [2.0, 2.0, 0.7]],
     eyes: [[1.35, 1.6, 0.04]],
     parts: () => [

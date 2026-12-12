@@ -2,6 +2,10 @@
 // writing 8-bit RGB.
 
 import { inflateSync, deflateSync, crc32 } from 'node:zlib';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const CHANNELS = { 0: 1, 2: 3, 4: 2, 6: 4 }; // gray, rgb, gray+alpha, rgba
 
@@ -69,4 +73,20 @@ export function encodePng(width, height, rgb) {
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
     chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0)),
   ]);
+}
+
+// An image as PNG bytes; JPEGs are converted with macOS's sips.
+export function toPng(bytes) {
+  if (bytes[0] === 0x89 && bytes[1] === 0x50) return bytes;
+  if (!(bytes[0] === 0xff && bytes[1] === 0xd8)) throw new Error('texture is neither PNG nor JPEG');
+  const dir = mkdtempSync(join(tmpdir(), 'dino-texture-'));
+  try {
+    writeFileSync(join(dir, 'in.jpg'), bytes);
+    execFileSync('sips', ['-s', 'format', 'png', join(dir, 'in.jpg'), '--out', join(dir, 'out.png')], { stdio: 'ignore' });
+    return readFileSync(join(dir, 'out.png'));
+  } catch (err) {
+    throw new Error(`could not turn a JPEG texture into PNG (sips is macOS only): ${err.message}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
