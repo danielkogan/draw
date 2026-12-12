@@ -88,7 +88,7 @@ export const DINOS = {
   trex: {
     name: 'Тираннозавр',
     credit: { text: 'Модель: Animal Animator, CC BY 4.0, изменена', url: 'https://animalanimator.com/free-3d-animated-t-rex-reference/' },
-    model: { file: 'models/trex-aa.glb', turn: 90, length: 6.8, eyes: /^Eye_/, eyeBall: /^Eye_Baked/ },
+    model: { file: 'models/trex-aa.glb', turn: 90, length: 6.8, eyes: /^Eye_/, eyeBall: /^Eye_Baked/, colors: true },
   },
   brachio: {
     name: 'Брахиозавр',
@@ -109,7 +109,7 @@ export const DINOS = {
   trike: {
     name: 'Трицератопс',
     credit: { text: 'Модель: wojciechmiedziocha, CC BY 4.0, изменена', url: 'https://sketchfab.com/3d-models/triceratops-dinosaur-87527079bad44917ab1b98a456b46c7e' },
-    model: { file: 'models/triceratops-wm.glb', turn: 90, length: 5.6, relief: true },
+    model: { file: 'models/triceratops-wm.glb', turn: 90, length: 5.6, relief: true, colors: true },
     eyes: [[2.2, 1.35, 0.05]],
   },
 

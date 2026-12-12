@@ -198,6 +198,23 @@ async function loadRelief(id, { W, H }) {
   }
 }
 
+// The model's own colors laid out like the paint atlas (see tools/colors.mjs),
+// as RGBA bytes, or null if they can't be loaded.
+async function loadColors(id, { W, H }) {
+  try {
+    const img = new Image();
+    img.src = `meshes/${id}-colors.png`;
+    await img.decode();
+    if (img.width !== W || img.height !== H) throw new Error('colors do not match the mesh');
+    const ctx = Object.assign(document.createElement('canvas'), { width: W, height: H }).getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, W, H).data;
+  } catch (err) {
+    console.warn(`no colors for ${id}:`, err);
+    return null;
+  }
+}
+
 const loadingEl = document.getElementById('loading');
 let loadToken = 0;
 
@@ -206,6 +223,7 @@ async function selectDino(id) {
   document.querySelectorAll('#dinos button').forEach((b) => b.classList.toggle('on', b.dataset.id === id));
   const credit = document.getElementById('credit');
   credit.hidden = !DINOS[id].credit;
+  document.getElementById('colors').hidden = !DINOS[id].model?.colors;
   if (DINOS[id].credit) { credit.textContent = DINOS[id].credit.text; credit.href = DINOS[id].credit.url; }
   try { localStorage.setItem(STORE_KEY + 'last', id); } catch {}
   if (state.dino) {
@@ -512,6 +530,20 @@ document.getElementById('undo').onclick = () => {
   const entry = state.dino;
   if (!entry || !entry.undo.length || stroke) return;
   paint.restore(entry, entry.undo.pop());
+  needsRender = true;
+  savePaintSoon(entry);
+};
+
+// Paints the dino in its model's own colors (undoable, like clear).
+document.getElementById('colors').onclick = async () => {
+  const entry = state.dino;
+  if (!entry || stroke || !DINOS[entry.id].model?.colors) return;
+  loadingEl.classList.add('show');
+  const rgba = await loadColors(entry.id, entry.layout);
+  loadingEl.classList.remove('show');
+  if (!rgba || stroke) return;
+  pushUndo(entry, paint.fullRecord(entry));
+  paint.paintAll(entry, rgba);
   needsRender = true;
   savePaintSoon(entry);
 };
