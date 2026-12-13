@@ -18,8 +18,10 @@ const NORM = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 };
 // which triangles came from which primitive: { material, node, first, count, tangents }.
 // normals and uvs come along when every primitive has them, tangents (xyz +
 // handedness) when any has (zeros elsewhere; see `tangents` of its group), and texture(material, slot) gives the bytes of a
-// material's image, e.g. texture('skin', 'normalTexture').
-export function readGlb(bytes) {
+// material's image, e.g. texture('skin', 'normalTexture'); color(material) is
+// its base color factor (linear rgb). `pose` ({ animation, time }) puts an
+// animated model into the pose it has `time` seconds into that animation.
+export function readGlb(bytes, pose) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0, true) !== 0x46546c67) throw new Error('not a .glb file');
   let off = 12, json = null, bin = null;
@@ -54,6 +56,8 @@ export function readGlb(bytes) {
       for (let c = 0; c < n; c++) out[i * n + c] = get(base + i * stride + c * T.BYTES_PER_ELEMENT) * scale;
     return out;
   };
+
+  if (pose) poseNodes(g, read, pose);
 
   // world matrices (column-major 4x4)
   const world = new Array(g.nodes.length);
@@ -134,9 +138,15 @@ export function readGlb(bytes) {
     }
   });
 
+  const materialOf = (name) => (g.materials || []).find((x) => x.name === name);
+  const specGloss = (m) => m?.extensions?.KHR_materials_pbrSpecularGlossiness; // the older way to give colors
+  const color = (material) => {
+    const m = materialOf(material);
+    return (specGloss(m)?.diffuseFactor || m?.pbrMetallicRoughness?.baseColorFactor || [1, 1, 1]).slice(0, 3);
+  };
   const texture = (material, slot) => {
-    const m = (g.materials || []).find((x) => x.name === material);
-    const ref = m && (m[slot] || m.pbrMetallicRoughness?.[slot]);
+    const m = materialOf(material);
+    const ref = m && (m[slot] || m.pbrMetallicRoughness?.[slot] || (slot === 'baseColorTexture' && specGloss(m)?.diffuseTexture));
     if (!ref) return null;
     if (ref.texCoord && ownUvs.has(`${material}/${ref.texCoord}`)) throw new Error(`${slot} of ${material} uses a second set of uvs, which isn't supported`);
     const img = g.images[g.textures[ref.index].source];
@@ -145,11 +155,33 @@ export function readGlb(bytes) {
     return bin.subarray(bv.byteOffset || 0, (bv.byteOffset || 0) + bv.byteLength);
   };
   return {
-    positions: new Float64Array(pos), indices: new Uint32Array(idx), groups, texture,
+    positions: new Float64Array(pos), indices: new Uint32Array(idx), groups, texture, color,
     normals: hasN ? new Float64Array(nrm) : null,
     tangents: hasT ? new Float64Array(tan) : null,
     uvs: hasUv ? new Float64Array(uvs) : null,
   };
+}
+
+// Moves the nodes to where the animation named `animation` has them at `time`.
+function poseNodes(g, read, { animation, time }) {
+  const anim = (g.animations || []).find((a) => a.name === animation);
+  if (!anim) throw new Error(`no animation ${animation}; there are ${(g.animations || []).map((a) => a.name).join(', ')}`);
+  for (const { sampler, target } of anim.channels) {
+    const s = anim.samplers[sampler];
+    if (s.interpolation === 'CUBICSPLINE') throw new Error('cubic spline animations are not supported');
+    if (target.node === undefined || target.path === 'weights') continue;
+    const times = read(s.input), values = read(s.output), n = values.length / times.length;
+    let i = 0;
+    while (i < times.length - 2 && times[i + 1] <= time) i++;
+    const j = Math.min(i + 1, times.length - 1);
+    const u = j > i && s.interpolation !== 'STEP' ? Math.min(1, Math.max(0, (time - times[i]) / (times[j] - times[i]))) : 0;
+    const a = [...values.subarray(i * n, i * n + n)], b = [...values.subarray(j * n, j * n + n)];
+    // rotations take the short way round
+    const sign = target.path === 'rotation' && a.reduce((d, x, k) => d + x * b[k], 0) < 0 ? -1 : 1;
+    const v = a.map((x, k) => (1 - u) * x + u * sign * b[k]);
+    const l = target.path === 'rotation' ? Math.hypot(...v) : 1;
+    g.nodes[target.node][target.path] = v.map((x) => x / l);
+  }
 }
 
 // Inverse transpose of the upper 3x3 of M, as a 4x4 (column-major) for unit().

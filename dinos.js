@@ -106,51 +106,44 @@ export const DINOS = {
     eyes: [[2.048, 1.336, 0.04]],
   },
 
+  // "Stegosaur dinosaur" by wojciechmiedziocha, CC BY 4.0 (see README)
   stego: {
     name: 'Stegosaurus',
-    bounds: [[-3.4, -0.1, -1.0], [2.35, 3.25, 1.0]],
-    eyes: [[1.98, 1.0, 0.045]],
-    parts: () => {
-      const plates = [
-        [1.0, 2.0, 0.06, 0.15, 0.2], [0.6, 2.28, -0.06, 0.2, 0.28], [0.15, 2.45, 0.06, 0.24, 0.33],
-        [-0.35, 2.45, -0.06, 0.25, 0.34], [-0.85, 2.3, 0.06, 0.23, 0.3], [-1.35, 2.0, -0.06, 0.2, 0.25],
-        [-1.85, 1.72, 0.06, 0.15, 0.18],
-      ].map(([x, y, z, rx, ry]) => [ellipsoid([x, y + 0.14, z], [rx * 1.1, ry * 1.5, 0.045]), 0.04]);
-      return [
-        [ellipsoid([-0.1, 1.5, 0], [1.3, 0.8, 0.65], -0.05), 0],
-        ...chain([[-1.0, 1.6, 0, 0.42], [-2.0, 1.3, 0, 0.22], [-3.0, 0.9, 0, 0.06]], 0.2),
-        ...chain([[1.0, 1.3, 0, 0.35], [1.6, 1.0, 0, 0.2]], 0.15),
-        [ellipsoid([1.85, 0.95, 0], [0.35, 0.17, 0.16], -0.2), 0.1],
-        ...leg([[0.8, 1.1, 0.4, 0.22], [0.85, 0.55, 0.45, 0.17], [0.85, 0.1, 0.45, 0.16]], 0.12, 0.05),
-        ...leg([[-0.6, 1.4, 0.42, 0.35], [-0.6, 0.7, 0.45, 0.24], [-0.65, 0.1, 0.45, 0.21]], 0.15, 0.05),
-        ...plates,
-        [sym(cone([-2.6, 1.1, 0.12, 0.05], [-2.9, 1.45, 0.45, 0.01])), 0.02],
-        [sym(cone([-2.9, 0.95, 0.1, 0.045], [-3.25, 1.15, 0.42, 0.01])), 0.02],
-      ];
-    },
+    credit: { title: 'Stegosaur dinosaur', url: 'https://sketchfab.com/3d-models/stegosaur-dinosaur-34e641dcf62c437c844156d7ad2e68b8', author: 'wojciechmiedziocha', authorUrl: 'https://sketchfab.com/wojciechmiedziocha' },
+    model: { file: 'models/stegosaurus-wm.glb', turn: 180, length: 5.5, inflate: 0.012, relief: true, colors: true },
+    eyes: [[2.4227, 1.1463, -0.207, 0.046], [2.4687, 1.134, -0.073, 0.046]], // over its eyeballs
   },
 
+  // "Ankylosaurus" by InaLaAtzu, CC BY 4.0 (see README)
   ankylo: {
     name: 'Ankylosaurus',
-    bounds: [[-3.6, -0.1, -1.3], [2.2, 1.9, 1.3]],
-    eyes: [[1.75, 0.98, 0.045]],
-    parts: () => {
-      const bumps = [];
-      for (const [x, z] of [[0.8, 0.3], [0.2, 0.42], [-0.4, 0.42], [-1.0, 0.3], [0.5, 0.75], [-0.2, 0.8], [-0.85, 0.7]])
-        bumps.push([sym(ellipsoid([x, 1.0 + 0.62 * Math.sqrt(Math.max(0, 1 - (x / 1.45) ** 2 - (z / 0.95) ** 2)), z], [0.13, 0.09, 0.13])), 0.04]);
-      const spikes = [];
-      for (const x of [0.7, 0.1, -0.5, -1.1]) spikes.push([sym(cone([x, 0.95, 0.75, 0.1], [x - 0.1, 0.85, 1.15, 0.015])), 0.04]);
-      return [
-        [ellipsoid([-0.1, 1.0, 0], [1.45, 0.62, 0.95]), 0],
-        ...chain([[-1.3, 1.0, 0, 0.4], [-2.3, 0.85, 0, 0.18], [-3.0, 0.75, 0, 0.1]], 0.2),
-        [ellipsoid([-3.15, 0.75, 0], [0.32, 0.2, 0.32]), 0.08],
-        [ellipsoid([1.55, 0.85, 0], [0.42, 0.3, 0.36], -0.1), 0.2],
-        [sym(cone([1.5, 1.0, 0.3, 0.07], [1.35, 1.05, 0.55, 0.015])), 0.03],
-        ...leg([[0.8, 0.8, 0.55, 0.22], [0.85, 0.35, 0.65, 0.18], [0.85, 0.1, 0.65, 0.17]], 0.12, 0.05),
-        ...leg([[-0.8, 0.85, 0.55, 0.28], [-0.8, 0.4, 0.65, 0.22], [-0.8, 0.1, 0.65, 0.2]], 0.12, 0.05),
-        ...bumps, ...spikes,
-      ];
-    },
+    credit: { title: 'Ankylosaurus', url: 'https://sketchfab.com/3d-models/ankylosaurus-163daf7cc0664671b017ea874766e809', author: 'InaLaAtzu', authorUrl: 'https://sketchfab.com/InaLaAtzu' },
+    model: { file: 'models/ankylosaurus-ila.glb', turn: 90, length: 6.4, eyes: /^material$/, relief: true, colors: true },
+  },
+
+  // "Male Pteranodon - Natural Locomotion Rig" by Animal Animator, CC BY 4.0 (see README)
+  ptera: {
+    name: 'Pteranodon',
+    credit: { title: 'Male Pteranodon - Natural Locomotion Rig', url: 'https://sketchfab.com/3d-models/male-pteranodon-natural-locomotion-rig-cfc9ae11a807447dbcaece3753ded59f', author: 'Animal Animator', authorUrl: 'https://animalanimator.com/free-3d-animated-male-pteradon/' },
+    model: { file: 'models/pteranodon-aa.glb', pose: { animation: '03_Takeoff_QuadLaunch', time: 1.5 }, turn: 68, length: 5.6, inflate: 0.018, eyes: /^Pteranodon_Eye$/, relief: true, colors: true },
+  },
+
+  // "Pachycephalosaurus" by seirogan, CC BY 4.0 (see README)
+  pachy: {
+    name: 'Pachycephalosaurus',
+    credit: { title: 'Pachycephalosaurus', url: 'https://sketchfab.com/3d-models/pachycephalosaurus-e26e52b6194b499fa86361245919eb4a', author: 'seirogan', authorUrl: 'https://sketchfab.com/seirogan' },
+    model: { file: 'models/pachycephalosaurus-sg.glb', turn: 90, length: 5.8, relief: true, colors: true },
+    eyes: [[2.5043, 2.4279, 0.1546, 0.058], [2.5043, 2.4279, -0.1546, 0.058]], // over its eyeballs
+    cell: 0.021,
+  },
+
+  // "Carnotaurus" by PAndras, CC BY 4.0 (see README)
+  carno: {
+    name: 'Carnotaurus',
+    credit: { title: 'Carnotaurus', url: 'https://sketchfab.com/3d-models/carnotaurus-1e9631d0fa534b049b64e6e97f7d307b', author: 'PAndras', authorUrl: 'https://sketchfab.com/PusztaiAndras' },
+    model: { file: 'models/carnotaurus-pa.glb', pose: { animation: 'Carno_rig|Allosaur_default.001', time: 0.4 }, turn: 90, length: 6.4, inflate: 0.011, relief: true, colors: true },
+    eyes: [[2.8475, 2.1547, 0.145, 0.046], [2.8198, 2.1563, -0.189, 0.046]], // its head is turned
+    cell: 0.02,
   },
 
   parasaur: {

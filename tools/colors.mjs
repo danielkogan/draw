@@ -27,8 +27,8 @@ const PAD = [251, 250, 247];
 // ({ positions, normals, indices }).
 export function bakeColorsFor(id, def, mesh) {
   const t = performance.now();
-  const { file, eyes: eyeMat } = def.model;
-  const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)));
+  const { file, eyes: eyeMat, pose } = def.model;
+  const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)), pose);
   if (!(glb.normals && glb.uvs)) throw new Error(`${file} lacks the normals or uvs the colors need`);
   placeModel(glb.positions, def.model, [[glb.normals, 3]]);
 
@@ -52,10 +52,13 @@ export function bakeColorsFor(id, def, mesh) {
   console.log(`  ${id}-colors.png ${(png.length / 1024).toFixed(0)} KB, baked in ${((performance.now() - t) / 1000).toFixed(1)} s`);
 }
 
-// The material's base color image (null if it has none: it stays white).
+// The material's base color image; a single pixel if it is one plain color.
 function baseColor(glb, material, scales) {
   const bytes = glb.texture(material, 'baseColorTexture');
-  if (!bytes) return null;
+  if (!bytes) {
+    const data = glb.color(material).map((x) => Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055)));
+    return { width: 1, height: 1, channels: 3, data };
+  }
   const image = decodePng(toPng(bytes));
   return scales ? fillAround(image, glb, material) : image;
 }
