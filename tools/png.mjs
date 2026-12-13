@@ -7,13 +7,13 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const CHANNELS = { 0: 1, 2: 3, 4: 2, 6: 4 }; // gray, rgb, gray+alpha, rgba
+const CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }; // gray, rgb, palette, gray+alpha, rgba
 
 // Returns { width, height, channels, data } with rows top to bottom.
 export function decodePng(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0) !== 0x89504e47) throw new Error('only PNG textures are supported');
-  let off = 8, width = 0, height = 0, channels = 0;
+  let off = 8, width = 0, height = 0, channels = 0, palette = null;
   const idat = [];
   while (off < bytes.length) {
     const len = dv.getUint32(off), type = String.fromCharCode(...bytes.subarray(off + 4, off + 8));
@@ -23,7 +23,8 @@ export function decodePng(bytes) {
       const depth = body[8], color = body[9], interlace = body[12];
       channels = CHANNELS[color];
       if (depth !== 8 || !channels || interlace) throw new Error(`unsupported PNG (depth ${depth}, color ${color}, interlace ${interlace})`);
-    } else if (type === 'IDAT') idat.push(body);
+    } else if (type === 'PLTE') palette = body;
+    else if (type === 'IDAT') idat.push(body);
     else if (type === 'IEND') break;
     off += 12 + len;
   }
@@ -45,6 +46,11 @@ export function decodePng(bytes) {
       }
       data[dst + x] = (raw[src + x] + p) & 255;
     }
+  }
+  if (palette && channels === 1) {
+    const rgb = new Uint8Array(width * height * 3);
+    for (let i = 0; i < data.length; i++) for (let c = 0; c < 3; c++) rgb[3 * i + c] = palette[3 * data[i] + c];
+    return { width, height, channels: 3, data: rgb };
   }
   return { width, height, channels, data };
 }

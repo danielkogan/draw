@@ -46,8 +46,8 @@ const LIT = 1.12, CONTRAST = 1.7, DEPTH = 0.006;
 // ({ positions, normals, indices }).
 export function bakeReliefFor(id, def, mesh) {
   const started = performance.now();
-  const { file, eyes: eyeMat, scales } = def.model;
-  const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)));
+  const { file, eyes: eyeMat, scales, pose } = def.model;
+  const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)), pose);
   if (!(glb.normals && glb.uvs)) throw new Error(`${file} lacks the normals or uvs a relief needs`);
   placeModel(glb.positions, def.model, [[glb.normals, 3], ...(glb.tangents ? [[glb.tangents, 4]] : [])]);
 

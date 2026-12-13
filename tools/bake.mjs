@@ -62,14 +62,16 @@ for (const id of ids.length ? ids : Object.keys(DINOS)) {
 }
 
 function buildModel(def) {
-  const { file, eyes: eyeMat, eyeBall, relief, scales, colors, inflate = 0, ...place } = def.model;
-  const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)));
+  const { file, eyes: eyeMat, eyeBall, relief, scales, colors, pose, inflate = 0, ...place } = def.model;
+  const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)), pose);
   const P = glb.positions;
   const { min, max } = placeModel(P, place);
   let I = glb.indices, eyes = def.eyes || [];
-  if (eyeMat) ({ indices: I, eyes } = takeEyes(P, I, glb.groups, eyeMat, eyeBall || eyeMat));
-  // the eyes move out with the skin, or it would cover them
-  if (inflate) eyes = eyes.map(([x, y, z, r]) => [x, y, z + Math.sign(z) * inflate, r + inflate]);
+  if (eyeMat) {
+    ({ indices: I, eyes } = takeEyes(P, I, glb.groups, eyeMat, eyeBall || eyeMat));
+    // the eyes move out with the skin, or it would cover them
+    if (inflate) eyes = eyes.map(([x, y, z, r]) => [x, y, z + Math.sign(z) * inflate, r + inflate]);
+  }
   const size = [0, 1, 2].map((a) => (max[a] - min[a]).toFixed(2)).join(' x ');
   console.log(`  ${file}: ${I.length / 3} triangles, placed at ${size} (x forward, y up)`);
   const cell = def.cell || 0.025;
