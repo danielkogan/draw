@@ -90,19 +90,12 @@ export const DINOS = {
     credit: { title: 'Tyrannosaurus rex – Animated', url: 'https://sketchfab.com/3d-models/tyrannosaurus-rex-animated-3f39bdd3b5ee4e9494700c6addf51c23', author: 'Animal Animator', authorUrl: 'https://animalanimator.com/free-3d-animated-t-rex-reference/' },
     model: { file: 'models/trex-aa.glb', turn: 90, length: 6.8, eyes: /^Eye_/, eyeBall: /^Eye_Baked/, relief: true, scales: true, colors: true },
   },
+  // "Brachiosaurus realistic" by Nazar Striletskyj, CC BY 4.0 (see README)
   brachio: {
     name: 'Brachiosaurus',
-    bounds: [[-4.45, -0.1, -1.05], [3.0, 5.85, 1.05]],
-    eyes: [[2.62, 5.47, 0.05]],
-    parts: () => [
-      [ellipsoid([0, 2.3, 0], [1.35, 0.85, 0.78], 0.12), 0],
-      ...chain([[0.9, 2.6, 0, 0.5], [1.6, 3.7, 0, 0.33], [2.0, 4.9, 0, 0.22], [2.15, 5.3, 0, 0.2]], 0.25),
-      [ellipsoid([2.45, 5.4, 0], [0.42, 0.2, 0.21], -0.15), 0.12],
-      [ellipsoid([2.33, 5.56, 0], [0.2, 0.14, 0.15]), 0.1],
-      ...chain([[-1.1, 2.3, 0, 0.5], [-2.3, 1.9, 0, 0.3], [-3.5, 1.3, 0, 0.12], [-4.25, 0.9, 0, 0.035]], 0.2),
-      ...leg([[0.85, 2.1, 0.5, 0.34], [0.9, 1.1, 0.55, 0.25], [0.88, 0.12, 0.55, 0.24]], 0.15, 0.05),
-      ...leg([[-0.85, 2.2, 0.5, 0.4], [-0.8, 1.1, 0.55, 0.28], [-0.85, 0.12, 0.55, 0.26]], 0.15, 0.05),
-    ],
+    credit: { title: 'Brachiosaurus realistic', url: 'https://sketchfab.com/3d-models/brachiosaurus-realistic-0846c18d1b0e4fdfba4e9c528ae5ecac', author: 'Nazar Striletskyj', authorUrl: 'https://sketchfab.com/Nazarstr' },
+    model: { file: 'models/brachiosaurus-ns.glb', turn: 90, length: 7.6, inflate: 0.01, eyes: /^Object_50$/, relief: true, colors: true },
+    cell: 0.021, // the head is small
   },
 
   // "Triceratops dinosaur" by wojciechmiedziocha, CC BY 4.0 (see README)

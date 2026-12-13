@@ -3,7 +3,8 @@
 // Both are sampled for every texel of the relief atlas, at the point of the
 // model nearest to that texel, and stored as one RGB image: the texel's normal
 // in object space, scaled by its shade (so the vector is shorter in creases).
-// skin.js reads it back.
+// skin.js reads it back. A model without a normal map is taken to have its
+// folds sculpted into its surface, and the normals of that surface are used.
 //
 // Some models draw their fine scales into the colors only. With `scales: true`
 // those are carried over too: where the model's color is darker than the skin
@@ -25,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { atlasLayout, quadsFromTris, K } from '../paint.js';
 import { decodeMesh } from '../meshfile.js';
 import { decodePng, encodePng, toPng } from './png.mjs';
-import { readGlb, placeModel } from './meshsdf.mjs';
+import { readGlb, placeModel, groupIs } from './meshsdf.mjs';
 
 // The darkest a crease may get, so paint never turns black in one.
 const MIN_OCCLUSION = 0.35;
@@ -47,26 +48,26 @@ export function bakeReliefFor(id, def, mesh) {
   const started = performance.now();
   const { file, eyes: eyeMat, scales } = def.model;
   const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)));
-  if (!(glb.normals && glb.tangents && glb.uvs)) throw new Error(`${file} lacks the normals, tangents or uvs a relief needs`);
-  placeModel(glb.positions, def.model, [[glb.normals, 3], [glb.tangents, 4]]);
+  if (!(glb.normals && glb.uvs)) throw new Error(`${file} lacks the normals or uvs a relief needs`);
+  placeModel(glb.positions, def.model, [[glb.normals, 3], ...(glb.tangents ? [[glb.tangents, 4]] : [])]);
 
   // the model's triangles without the eyes (as in takeEyes), and the textures
   // of each one
   const skins = new Map(), tris = [], skinOf = [], colorOf = [];
   for (const gr of glb.groups) {
-    if (eyeMat && eyeMat.test(gr.material)) continue;
-    if (!gr.tangents) throw new Error(`${file}: ${gr.material} has no tangents for the relief`);
+    if (eyeMat && groupIs(gr, eyeMat)) continue;
     if (!skins.has(gr.material)) {
       const image = (slot) => {
         const bytes = glb.texture(gr.material, slot);
         return bytes ? decodePng(toPng(bytes)) : null;
       };
       const skin = { normal: image('normalTexture'), occlusion: image('occlusionTexture'), color: scales ? image('baseColorTexture') : null };
-      if (!skin.normal) throw new Error(`${file}: material ${gr.material} has no normal map for the relief`);
+      if (!skin.normal) console.log(`  ${file}: material ${gr.material} has no normal map, so its relief comes from the surface`);
       if (scales) for (const k of Object.keys(skin)) if (skin[k]) fillAround(skin[k], glb, gr.material);
       skins.set(gr.material, skin);
     }
     const skin = skins.get(gr.material);
+    if (skin.normal && !gr.tangents) throw new Error(`${file}: ${gr.material} has no tangents for its normal map`);
     for (let k = 0; k < gr.count; k++) {
       tris.push(...glb.indices.subarray(3 * (gr.first + k), 3 * (gr.first + k) + 3));
       skinOf.push(skin);
@@ -241,16 +242,18 @@ export function fillAround(image, { uvs, indices, groups }, material) {
   return image;
 }
 
-// The model's normal (with its normal map) times its occlusion at a hit.
+// The model's normal (with its normal map, if any) times its occlusion at a hit.
 function modelNormal({ normals: N, tangents: T, uvs: UV, indices: I }, { tri, b }, { normal: nmap, occlusion: omap }) {
   const vs = [I[3 * tri], I[3 * tri + 1], I[3 * tri + 2]];
   const n = [0, 0, 0], t = [0, 0, 0], uv = [0, 0];
   for (let k = 0; k < 3; k++) {
     const v = vs[k];
-    for (let a = 0; a < 3; a++) { n[a] += b[k] * N[3 * v + a]; t[a] += b[k] * T[4 * v + a]; }
+    for (let a = 0; a < 3; a++) { n[a] += b[k] * N[3 * v + a]; if (nmap) t[a] += b[k] * T[4 * v + a]; }
     uv[0] += b[k] * UV[2 * v]; uv[1] += b[k] * UV[2 * v + 1];
   }
   norm(n);
+  const ao = omap ? Math.max(MIN_OCCLUSION, sample(omap, uv)[0] / 255) : 1;
+  if (!nmap) return n.map((x) => x * ao);
   // tangent made perpendicular to the normal; bitangent from glTF's handedness
   const tn = dot(t, n);
   for (let a = 0; a < 3; a++) t[a] -= tn * n[a];
@@ -262,7 +265,6 @@ function modelNormal({ normals: N, tangents: T, uvs: UV, indices: I }, { tri, b 
   const mx = (m[0] / 255) * 2 - 1, my = (m[1] / 255) * 2 - 1, mz = (m[2] / 255) * 2 - 1;
   const r = [0, 1, 2].map((a) => mx * t[a] + my * bt[a] + mz * n[a]);
   norm(r);
-  const ao = omap ? Math.max(MIN_OCCLUSION, sample(omap, uv)[0] / 255) : 1;
   return r.map((x) => x * ao);
 }
 
@@ -284,7 +286,14 @@ export function sample({ width: w, height: h, channels: ch, data }, [u, v]) {
 // the same way as the dino there (so a texel on one side of a thin frill
 // doesn't take the other side's skin). Returns { tri, b: barycentrics, d2 }.
 export function nearestOn({ positions: P, normals: N, indices: I }) {
-  const CELL = 0.05;
+  // small enough for a cell to hold few triangles, however fine the model is
+  let area = 0;
+  for (let t = 0; t < I.length; t += 3) {
+    const a = 3 * I[t], b = 3 * I[t + 1], c = 3 * I[t + 2];
+    const u = [0, 1, 2].map((k) => P[b + k] - P[a + k]), v = [0, 1, 2].map((k) => P[c + k] - P[a + k]);
+    area += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+  }
+  const CELL = Math.min(0.05, 4 * Math.sqrt(area / (I.length / 3)));
   const cells = new Map();
   const key = (i, j, k) => `${i},${j},${k}`;
   const T = I.length / 3;

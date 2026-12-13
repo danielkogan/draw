@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { atlasLayout, quadsFromTris, K, WT } from '../paint.js';
 import { decodeMesh } from '../meshfile.js';
 import { decodePng, encodePng, toPng } from './png.mjs';
-import { readGlb, placeModel } from './meshsdf.mjs';
+import { readGlb, placeModel, groupIs } from './meshsdf.mjs';
 import { nearestOn, sample, fillAround, colorAt, frame, TAP } from './relief.mjs';
 
 // What texels outside the dino (the padding at the end of the atlas) get.
@@ -37,7 +37,7 @@ export function bakeColorsFor(id, def, mesh) {
   const images = new Map(), tris = [], texOf = [];
   const { scales } = def.model;
   for (const gr of glb.groups) {
-    if (eyeMat && eyeMat.test(gr.material)) continue;
+    if (eyeMat && groupIs(gr, eyeMat)) continue;
     if (!images.has(gr.material)) images.set(gr.material, baseColor(glb, gr.material, scales));
     const img = images.get(gr.material);
     for (let k = 0; k < gr.count; k++) {
