@@ -1,11 +1,16 @@
+/* A dark studio like the museum's panel: the dino in a spotlight, spray cans on
+   a shelf below it, everything else thin white lines. */
 :root {
-  --bg: #f3f1ec;
-  --panel: rgba(255, 255, 255, 0.94);
-  --ink: #2b2a27;
-  --muted: #8a8780;
-  --accent: #2b2a27;
-  --gap: 10px;
-  --btn: 56px;
+  --line: rgba(255, 255, 255, 0.85);
+  --ink: #fff;
+  --muted: rgba(255, 255, 255, 0.72);
+  --panel: #43464b;
+  --btn: 48px;
+  --can-w: 36px;
+  --can-h: 104px;
+  --sunk: 36px; /* how much of a can that isn't picked is hidden behind the shelf */
+  --side: max(20px, env(safe-area-inset-left), env(safe-area-inset-right));
+  --top: max(14px, env(safe-area-inset-top));
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -14,14 +19,27 @@ html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--bg);
+  background: #2b2d30;
   color: var(--ink);
-  font: 600 16px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font: 500 15px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
   overscroll-behavior: none;
 }
+
+button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+button:focus-visible, a:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; display: block; }
+[hidden] { display: none !important; }
 
 #c {
   position: fixed;
@@ -32,184 +50,262 @@ html, body {
   touch-action: none;
 }
 
-aside, nav {
-  position: fixed;
-  background: var(--panel);
-  border-radius: 22px;
-  box-shadow: 0 6px 24px rgba(40, 35, 25, 0.12);
-  padding: var(--gap);
-  z-index: 2;
-}
-
 /* ---- dino picker ---- */
 #dinos {
-  top: max(14px, env(safe-area-inset-top));
-  left: 50%;
-  transform: translateX(-50%);
+  position: fixed;
+  z-index: 2;
+  top: var(--top);
+  left: calc(var(--side) - 4px);
+  max-width: calc(100vw - 2 * var(--side) - var(--btn) - 8px);
   display: flex;
-  gap: 6px;
-  padding: 6px;
-  border-radius: 999px;
-  max-width: calc(100vw - 32px);
+  /* names that don't fit fade out, a hint that the row scrolls */
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent);
+  padding-right: 24px;
   overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
 }
+#dinos::-webkit-scrollbar, #cans::-webkit-scrollbar { display: none; }
 #dinos button {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  padding: 12px 18px;
+  flex: none;
+  height: var(--btn);
+  padding: 0 16px;
+  border: 1.5px solid transparent;
   border-radius: 999px;
+  color: var(--muted);
   white-space: nowrap;
-  cursor: pointer;
+  outline-offset: -4px;
 }
-#dinos button.on { background: var(--ink); color: #fff; }
+#dinos button.on { border-color: var(--line); color: var(--ink); }
 
-/* ---- palette ---- */
-#palette {
-  left: max(14px, env(safe-area-inset-left));
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  flex-direction: column;
-  gap: var(--gap);
-  max-height: calc(100vh - 120px);
-}
-#swatches {
+/* ---- undo, clear, the model's colors, picture ---- */
+#actions {
+  position: fixed;
+  z-index: 2;
+  top: var(--top);
+  right: var(--side);
   display: grid;
-  grid-template-columns: repeat(3, var(--btn));
-  gap: var(--gap);
+  gap: 10px;
 }
-.swatch {
+#actions button {
   width: var(--btn);
   height: var(--btn);
+  border: 1.5px solid var(--line);
   border-radius: 50%;
-  border: 3px solid rgba(0, 0, 0, 0.08);
-  cursor: pointer;
-  padding: 0;
-  position: relative;
-  transition: transform 0.12s;
-}
-.swatch.on {
-  transform: scale(1.08);
-  box-shadow: 0 0 0 4px var(--bg), 0 0 0 7px var(--ink);
-}
-.swatch.custom {
-  border-radius: 18px;
-  background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
-  overflow: hidden;
-}
-.swatch.custom input {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  width: 100%;
-  height: 100%;
-  cursor: pointer;
-}
-
-/* spray cans with patterns, and the custom color, under the colors */
-#patterns {
-  display: grid;
-  grid-template-columns: repeat(3, var(--btn));
-  gap: var(--gap);
-  padding-top: var(--gap);
-  border-top: 1px solid rgba(0, 0, 0, 0.08);
-}
-/* the 9th cell, after the 8 patterns */
-#patterns .custom { order: 1; }
-.swatch.pattern.zebra {
-  background: repeating-linear-gradient(60deg, #111 0 7px, #f2f2f2 7px 14px);
-}
-.swatch.pattern.sand {
-  background:
-    radial-gradient(circle at 30% 30%, #8c6b4a 0 1.5px, transparent 2px) 0 0 / 9px 9px,
-    radial-gradient(circle at 70% 60%, #fff3d6 0 1px, transparent 1.5px) 3px 2px / 7px 7px,
-    radial-gradient(circle at 35% 35%, #e6d2a6, #b48f62);
-}
-.swatch.pattern.rainbow {
-  background: linear-gradient(160deg, #ff3b3b, #ffb300, #ffee32, #3ddc5b, #2fa8ff, #8a4dff);
-}
-.swatch.pattern.leopard {
-  background:
-    radial-gradient(circle, #c47f3a 0 3px, #1e120a 3.5px 5.5px, transparent 6px) 0 0 / 22px 22px,
-    radial-gradient(circle, #c47f3a 0 2.5px, #1e120a 3px 5px, transparent 5.5px) 11px 11px / 22px 22px,
-    #f2c473;
-}
-.swatch.pattern.giraffe {
-  background:
-    radial-gradient(closest-side, #9a5320 70%, #f6ead0 76%) 0 0 / 19px 17px,
-    #f6ead0;
-}
-.swatch.pattern.jungle {
-  background:
-    radial-gradient(ellipse 9px 6px at 30% 35%, #1f3312 90%, transparent 100%),
-    radial-gradient(ellipse 10px 7px at 70% 70%, #1f3312 90%, transparent 100%),
-    radial-gradient(ellipse 13px 9px at 68% 28%, #6b5530 90%, transparent 100%),
-    radial-gradient(ellipse 14px 10px at 28% 72%, #4a7a2b 90%, transparent 100%),
-    #9aae55;
-}
-.swatch.pattern.lava {
-  background:
-    radial-gradient(circle, #3a2e2b 55%, #ff5a0a 68%, #ffd23f 74%) 0 0 / 20px 18px,
-    #ffb020;
-}
-.swatch.pattern.space {
-  background:
-    radial-gradient(circle at 25% 30%, #fff 0 1.2px, transparent 1.8px),
-    radial-gradient(circle at 70% 22%, #fff 0 1px, transparent 1.6px),
-    radial-gradient(circle at 60% 65%, #fff 0 1.4px, transparent 2px),
-    radial-gradient(circle at 30% 78%, #fff 0 0.9px, transparent 1.5px),
-    radial-gradient(circle at 70% 60%, rgba(60, 130, 230, 0.8), transparent 45%),
-    radial-gradient(circle at 35% 40%, rgba(150, 40, 170, 0.9), transparent 55%),
-    #0b0824;
-}
-
-/* ---- tools ---- */
-#tools {
-  right: max(14px, env(safe-area-inset-right));
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-#tools .group { display: flex; flex-direction: column; gap: 8px; }
-#tools .group + .group { padding-top: 14px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
-#tools button {
-  width: var(--btn);
-  height: var(--btn);
-  border-radius: 16px;
-  border: 0;
-  background: transparent;
-  font-size: 28px;
+  background: rgba(52, 55, 60, 0.6); /* a zoomed in dino can be behind them, and white */
   display: grid;
   place-items: center;
-  cursor: pointer;
-  transition: background 0.12s, transform 0.08s;
+  transition: background 0.15s, color 0.15s;
 }
-#tools button[hidden] { display: none; }
-#tools button:active { transform: scale(0.92); }
-#tools button.on { background: rgba(0, 0, 0, 0.09); }
-#sizes i {
+#actions button:active { background: #fff; color: var(--panel); }
+
+/* ---- shelf with spray cans ---- */
+#bench {
+  position: fixed;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+#cans {
+  --label: 26px;
+  display: flex;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  padding: 0 var(--side);
+  /* the floor falls into the dark, then the edge of the shelf, then the panel */
+  background:
+    linear-gradient(var(--line), var(--line)) 0 calc(100% - var(--label)) / 100% 2px no-repeat,
+    linear-gradient(var(--panel), var(--panel)) 0 100% / 100% var(--label) no-repeat,
+    linear-gradient(transparent, rgba(12, 12, 14, 0.8)) 0 0 / 100% calc(100% - var(--label)) no-repeat;
+}
+#cans .can {
+  flex: 1 0 calc(var(--can-w) + 10px);
+  min-width: 0; /* same step for every can, however long its name is */
+  max-width: 76px;
+  position: relative;
   display: block;
+  text-align: center;
+  cursor: pointer;
+  outline-offset: -3px;
+}
+/* cuts the cans off at the edge of the shelf */
+.can .slot {
+  display: block;
+  height: calc(var(--can-h) + 14px);
+  margin-bottom: 2px;
+  overflow: hidden;
+}
+.can .tin {
+  position: relative;
+  display: block;
+  width: var(--can-w);
+  height: var(--can-h);
+  margin: 10px auto 0;
+  transform: translateY(var(--sunk));
+  transition: transform 0.28s cubic-bezier(0.3, 1.5, 0.5, 1);
+}
+.can.on .tin { transform: none; }
+.can .nozzle {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 26%;
+  height: 12px;
+  transform: translateX(-50%);
+  border-radius: 3px 3px 1px 1px;
+  background: linear-gradient(90deg, #b9bcc2, #fff 45%, #9da1a8);
+}
+.can .dome {
+  position: absolute;
+  left: 4%;
+  right: 4%;
+  top: 11px;
+  height: 14px;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  background: linear-gradient(90deg, #8d9198, #f4f5f7 35%, #d3d6da 60%, #777b82);
+}
+.can .body {
+  position: absolute;
+  inset: 24px 0 0;
+  border-radius: 3px 3px 5px 5px;
+  background: var(--paint) center / cover;
+  overflow: hidden;
+}
+/* light on a round tin, over any paint */
+.can .body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.38), rgba(0, 0, 0, 0) 24%, rgba(255, 255, 255, 0.42) 36%, rgba(255, 255, 255, 0) 50%, rgba(0, 0, 0, 0) 68%, rgba(0, 0, 0, 0.45));
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.55), inset 0 -2px 0 rgba(0, 0, 0, 0.3);
+}
+.can .cap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -5px;
+  height: 31px;
+  border-radius: 4px 4px 1px 1px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.1) 30%, rgba(255, 255, 255, 0.4) 40%, rgba(255, 255, 255, 0.12) 62%, rgba(255, 255, 255, 0.26));
+  transition: opacity 0.2s, transform 0.25s;
+}
+.can.on .cap { opacity: 0; transform: translateY(-16px); }
+.can .name {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: calc(var(--label) - 2px);
+  font-size: 13px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+/* wider than the can, so centered on it by equal overflow on both sides */
+.can .name b { font-weight: 500; flex: none; }
+.can.on .name { opacity: 1; }
+/* a color wheel on the can of your own color */
+.can.custom .body::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 10px;
+  width: 22px;
+  height: 22px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+}
+.can.custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* ---- nozzle sizes and tools ---- */
+#bar {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  padding: 8px var(--side) calc(16px + env(safe-area-inset-bottom));
+  background: linear-gradient(var(--panel), #383a3f);
+}
+.pill {
+  display: flex;
+  border: 1.5px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.pill button {
+  min-width: var(--btn);
+  height: var(--btn);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  outline-offset: -5px;
+  transition: background 0.15s, color 0.15s;
+}
+.pill button + button { border-left: 1.5px solid rgba(255, 255, 255, 0.35); }
+#modes button { padding: 0 18px; }
+#modes button.on { background: #fff; color: #2b2d30; }
+#sizes button { width: 56px; }
+#sizes i {
   width: var(--d);
   height: var(--d);
   border-radius: 50%;
-  background: var(--brush, var(--ink));
+  background: #fff;
+  opacity: 0.55;
+}
+#sizes button.on { background: rgba(255, 255, 255, 0.2); }
+#sizes button.on i {
+  opacity: 1;
+  background: var(--brush, #fff) center / cover;
+  box-shadow: 0 0 0 2px #fff;
 }
 
-/* ---- credit for models made by other people ---- */
-#credit {
+/* ---- credits for models made by other people ---- */
+#actions #about { border-color: transparent; color: var(--muted); }
+#actions #about:active { background: rgba(52, 55, 60, 0.9); color: #fff; }
+#credits {
   position: fixed;
-  left: 50%;
-  bottom: calc(6px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  font-size: 11px;
-  color: rgba(40, 35, 25, 0.45);
-  text-decoration: none;
-  white-space: nowrap;
-  z-index: 2;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(12, 12, 14, 0.6);
+}
+#credits .card {
+  width: 100%;
+  max-width: 460px;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 24px;
+  border-radius: 20px;
+  background: var(--panel);
+  font-weight: 400;
+  line-height: 1.45;
+}
+#credits h2 { margin: 0 0 12px; font-size: 20px; font-weight: 600; line-height: 1.2; }
+#credits ul { margin: 0; padding: 0; list-style: none; }
+#credits li { margin-bottom: 10px; overflow-wrap: anywhere; }
+#credits p { margin: 0 0 20px; color: var(--muted); }
+#credits a { color: #fff; text-underline-offset: 3px; }
+#creditsClose {
+  height: 44px;
+  padding: 0 22px;
+  border: 1.5px solid var(--line);
+  border-radius: 999px;
+  font-weight: 500;
 }
 
 /* ---- loading ---- */
@@ -228,13 +324,30 @@ aside, nav {
   width: 54px;
   height: 54px;
   border-radius: 50%;
-  border: 5px solid rgba(0, 0, 0, 0.1);
-  border-top-color: var(--ink);
+  border: 3px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #fff;
 }
 #loading.show .spinner { animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-@media (max-height: 700px), (max-width: 700px) {
-  :root { --btn: 46px; --gap: 8px; }
-  #tools button { font-size: 22px; }
+/* phones: icons only */
+@media (max-width: 740px) {
+  :root { --btn: 44px; --side: max(14px, env(safe-area-inset-left), env(safe-area-inset-right)); }
+  #modes span { display: none; }
+  #modes button { padding: 0; }
+  .pill button, #sizes button { width: var(--btn); }
+  #bar { gap: 12px; }
+}
+@media (max-width: 345px) { :root { --btn: 40px; } }
+/* a phone on its side */
+@media (max-height: 520px) {
+  :root { --btn: 40px; --can-h: 76px; --can-w: 32px; --sunk: 24px; }
+  #cans { --label: 20px; }
+  #bar { padding-top: 4px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  #actions { gap: 6px; grid-auto-flow: column; }
+  #dinos { max-width: calc(100vw - 2 * var(--side) - 5 * var(--btn) - 36px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .can .tin, .can .cap, .can .name { transition: none; }
 }

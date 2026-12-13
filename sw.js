@@ -1,7 +1,7 @@
 // Caches the app so it works offline once installed to the home screen.
-const CACHE = 'dino-v9';
+const CACHE = 'dino-v10';
 const DINOS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'parasaur', 'spino', 'raptor'];
-const RELIEFS = ['brachio', 'trike']; // dinos with relief: true in dinos.js
+const RELIEFS = ['trex', 'brachio', 'trike']; // dinos with relief: true in dinos.js
 const COLORS = ['trex', 'brachio', 'trike']; // dinos with colors: true in dinos.js
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'dinos.js', 'grid.js', 'meshfile.js', 'paint.js', 'skin.js', 'worker.js', 'icon.png',
