@@ -15,7 +15,7 @@ const NORM = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 };
 
 // All triangles of the default scene, in world space, posed as the file is
 // (skinned meshes are skinned with the pose of their joints). `groups` says
-// which triangles came from which primitive: { material, first, count }.
+// which triangles came from which primitive: { material, node, first, count }.
 // normals, tangents (xyz + handedness) and uvs come along when every primitive
 // has them (else null), and texture(material, slot) gives the bytes of a
 // material's image, e.g. texture('skin', 'normalTexture').
@@ -124,7 +124,7 @@ export function readGlb(bytes) {
         }
       }
       const I = p.indices !== undefined ? read(p.indices) : Float32Array.from({ length: P.length / 3 }, (_, i) => i);
-      groups.push({ material: g.materials?.[p.material]?.name || '', first: idx.length / 3, count: I.length / 3 });
+      groups.push({ material: g.materials?.[p.material]?.name || '', node: nd.name || '', first: idx.length / 3, count: I.length / 3 });
       for (let i = 0; i < I.length; i++) idx.push(first + I[i]);
     }
   });
@@ -211,18 +211,26 @@ function box(P) {
   return { min, max };
 }
 
-// Takes the eyes out of the model: the triangles of every group whose material
-// matches `eyes` are dropped from the shape, and each `ball` group among them
-// becomes an eye [x, y, z, radius] for the app to draw.
+// Whether a group is named by `re`: by its material, or by its node when the
+// whole model shares one material.
+export const groupIs = (gr, re) => re.test(gr.material) || re.test(gr.node);
+
+// Takes the eyes out of the model: the triangles of every group that `eyes`
+// names are dropped from the shape, and each `ball` group among them becomes an
+// eye [x, y, z, radius] for the app to draw, or two if it holds both eyeballs.
 export function takeEyes(P, I, groups, eyes, ball) {
   const keep = [], out = [];
   for (const gr of groups) {
     const tri = I.subarray(3 * gr.first, 3 * (gr.first + gr.count));
-    if (!eyes.test(gr.material)) { keep.push(...tri); continue; }
-    if (!ball.test(gr.material)) continue;
-    const vs = [...new Set(tri)].flatMap((v) => [P[3 * v], P[3 * v + 1], P[3 * v + 2]]);
-    const { min, max } = box(vs);
-    out.push([0, 1, 2].map((a) => (min[a] + max[a]) / 2).concat(Math.max(...[0, 1, 2].map((a) => max[a] - min[a])) / 2));
+    if (!groupIs(gr, eyes)) { for (const v of tri) keep.push(v); continue; }
+    if (!groupIs(gr, ball)) continue;
+    const all = [...new Set(tri)];
+    const right = all.filter((v) => P[3 * v + 2] > 0), left = all.filter((v) => P[3 * v + 2] <= 0);
+    // an eyeball never reaches the middle of the head, so a group on both sides is a pair
+    for (const side of right.length && left.length ? [right, left] : [all]) {
+      const { min, max } = box(side.flatMap((v) => [P[3 * v], P[3 * v + 1], P[3 * v + 2]]));
+      out.push([0, 1, 2].map((a) => (min[a] + max[a]) / 2).concat(Math.max(...[0, 1, 2].map((a) => max[a] - min[a])) / 2));
+    }
   }
   return { indices: new Uint32Array(keep), eyes: out };
 }
@@ -232,8 +240,9 @@ export function takeEyes(P, I, groups, eyes, ball) {
 // Signed distance on a grid of step h around the model, with the feet cut flat
 // at y = 0 like the procedural dinos. Returns the grid's bounds (in the form
 // meshSdf in dinos.js expects, so both walk the same grid points) and
-// trilinear sdf and normal functions over it.
-export function modelSdf(P, I, h) {
+// trilinear sdf and normal functions over it. `inflate` moves the surface out
+// by that much, so parts thinner than a grid step (jaws, cheeks) don't tear.
+export function modelSdf(P, I, h, inflate = 0) {
   const band = 3.5 * h, B = 4;
   const { min, max } = box(P);
   const bmin = [min[0] - B * h, -2 * h, min[2] - B * h];
@@ -269,7 +278,7 @@ export function modelSdf(P, I, h) {
       for (let i = 0; i < nx; i++) {
         const o = at(i, j, k);
         const d = Math.min(Math.sqrt(d2[o]), band);
-        vals[o] = Math.max(inside[o] ? -d : d, -y);
+        vals[o] = Math.max((inside[o] ? -d : d) - inflate, -y);
       }
     }
 

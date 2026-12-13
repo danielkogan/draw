@@ -1,5 +1,7 @@
 // Carries a model's skin detail over to its remeshed dino. The model's normal
-// map holds the wrinkles and folds; its occlusion map darkens the creases.
+// map holds the wrinkles and folds; its occlusion map darkens the creases. A
+// model sculpted finely enough to do without a normal map has them in its own
+// surface, so there the normals of that surface are used as they are.
 // Both are sampled for every texel of the paint atlas (see paint.js), at the
 // point of the model nearest to that texel, and stored as one RGB image laid
 // out like the atlas: the texel's normal in object space, scaled by its
@@ -15,7 +17,7 @@ const MIN_OCCLUSION = 0.35;
 // like the dino (positions, normals, tangents, uvs, indices without the eyes).
 // Returns PNG bytes.
 export function bakeRelief(mesh, model, normalPng, occlusionPng) {
-  const nmap = decodePng(normalPng), omap = occlusionPng ? decodePng(occlusionPng) : null;
+  const nmap = normalPng ? decodePng(normalPng) : null, omap = occlusionPng ? decodePng(occlusionPng) : null;
   const tris = mesh.indices instanceof Uint32Array ? mesh.indices : new Uint32Array(mesh.indices);
   const quads = quadsFromTris(tris);
   const { PR, W, H, Q } = atlasLayout(quads.length / 4);
@@ -49,6 +51,12 @@ export function bakeRelief(mesh, model, normalPng, occlusionPng) {
 function shade({ normals: N, tangents: T, uvs: UV, indices: I }, { tri, b }, nmap, omap) {
   const vs = [I[3 * tri], I[3 * tri + 1], I[3 * tri + 2]];
   const n = [0, 0, 0], t = [0, 0, 0], uv = [0, 0];
+  if (!nmap) {
+    for (let k = 0; k < 3; k++) for (let a = 0; a < 3; a++) n[a] += b[k] * N[3 * vs[k] + a];
+    if (omap) for (let k = 0; k < 3; k++) { uv[0] += b[k] * UV[2 * vs[k]]; uv[1] += b[k] * UV[2 * vs[k] + 1]; }
+    norm(n);
+    return occlude(n, omap, uv);
+  }
   for (let k = 0; k < 3; k++) {
     const v = vs[k];
     for (let a = 0; a < 3; a++) { n[a] += b[k] * N[3 * v + a]; t[a] += b[k] * T[4 * v + a]; }
@@ -66,6 +74,10 @@ function shade({ normals: N, tangents: T, uvs: UV, indices: I }, { tri, b }, nma
   const mx = (m[0] / 255) * 2 - 1, my = (m[1] / 255) * 2 - 1, mz = (m[2] / 255) * 2 - 1;
   const r = [0, 1, 2].map((a) => mx * t[a] + my * bt[a] + mz * n[a]);
   norm(r);
+  return occlude(r, omap, uv);
+}
+
+function occlude(r, omap, uv) {
   const ao = omap ? Math.max(MIN_OCCLUSION, sample(omap, uv)[0] / 255) : 1;
   return r.map((x) => x * ao);
 }
@@ -88,7 +100,14 @@ export function sample({ width: w, height: h, channels: ch, data }, [u, v]) {
 // the same way as the dino there (so a texel on one side of a thin frill
 // doesn't take the other side's skin). Returns { tri, b: barycentrics, d2 }.
 export function nearestOn({ positions: P, normals: N, indices: I }) {
-  const CELL = 0.05;
+  // small enough for a cell to hold few triangles, however fine the model is
+  let area = 0;
+  for (let t = 0; t < I.length; t += 3) {
+    const a = 3 * I[t], b = 3 * I[t + 1], c = 3 * I[t + 2];
+    const u = [0, 1, 2].map((k) => P[b + k] - P[a + k]), v = [0, 1, 2].map((k) => P[c + k] - P[a + k]);
+    area += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2;
+  }
+  const CELL = Math.min(0.05, 4 * Math.sqrt(area / (I.length / 3)));
   const cells = new Map();
   const key = (i, j, k) => `${i},${j},${k}`;
   const T = I.length / 3;
