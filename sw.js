@@ -1,6 +1,6 @@
 // Caches the app so it works offline once installed to the home screen.
-const CACHE = 'dino-v11';
-const DINOS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'ptera', 'pachy', 'carno', 'parasaur', 'spino', 'raptor'];
+const CACHE = 'dino-v12';
+const DINOS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'ptera', 'pachy', 'carno']; // dinos not hidden in dinos.js
 const RELIEFS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'ptera', 'pachy', 'carno']; // dinos with relief: true in dinos.js
 const COLORS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'ptera', 'pachy', 'carno']; // dinos with colors: true in dinos.js
 const FILES = [
