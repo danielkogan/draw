@@ -7,7 +7,7 @@ import { makeSkinMaterial, PATTERNS, patternSwatches } from './skin.js';
 
 const COLORS = [
   ['#ffffff', 'White'], ['#e53935', 'Red'], ['#fb8c00', 'Orange'], ['#fdd835', 'Yellow'],
-  ['#7cb342', 'Lime'], ['#2e7d32', 'Green'], ['#00897b', 'Teal'], ['#29b6f6', 'Sky blue'],
+  ['#7cb342', 'Lime'], ['#2e7d32', 'Green'], ['#29b6f6', 'Sky blue'],
   ['#1e5fc8', 'Blue'], ['#8e24aa', 'Purple'], ['#f06292', 'Pink'], ['#ffe9a8', 'Cream'],
   ['#795548', 'Brown'], ['#9e9e9e', 'Grey'], ['#222222', 'Black'],
 ];
@@ -529,7 +529,6 @@ function addCan(tag, name, css) {
 }
 function pick(el, brushCss) {
   for (const c of cansEl.children) c.classList.toggle('on', c === el);
-  el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
   document.documentElement.style.setProperty('--brush', brushCss);
   if (state.tool === 'eraser' || state.tool === 'rotate') setTool('brush');
 }
@@ -547,11 +546,13 @@ for (const [hex, name] of COLORS) {
   const el = addCan('button', name, hex);
   el.onclick = () => setColor(hex, el);
 }
+// Lava has no can any more, but keeps its place in PATTERNS for paintings made with it.
 const PATTERN_NAMES = {
   zebra: 'Zebra', sand: 'Sand', rainbow: 'Rainbow', leopard: 'Leopard',
-  giraffe: 'Giraffe', jungle: 'Jungle', lava: 'Lava', space: 'Space',
+  giraffe: 'Giraffe', jungle: 'Jungle', space: 'Space',
 };
 patternSwatches(renderer, 72, 160).forEach((url, i) => {
+  if (!PATTERN_NAMES[PATTERNS[i]]) return;
   const css = `url(${url})`;
   const el = addCan('button', PATTERN_NAMES[PATTERNS[i]], css);
   el.onclick = () => setPattern(i, el, css);
@@ -565,6 +566,7 @@ custom.addEventListener('input', () => {
   customCan.style.setProperty('--paint', custom.value);
   setColor(custom.value, customCan);
 });
+cansEl.style.setProperty('--count', cansEl.children.length);
 setColor(COLORS[1][0], cansEl.children[1]);
 
 // A mouse wheel only scrolls down, and these two rows only go sideways.
