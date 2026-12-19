@@ -19,7 +19,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { DINOS, buildDino, meshSdf } from '../dinos.js';
 import { encodeMesh, decodeMesh } from '../meshfile.js';
-import { readGlb, placeModel, takeEyes, modelSdf } from './meshsdf.mjs';
+import { loadModel, placeModel, takeEyes, modelSdf } from './meshsdf.mjs';
 import { bakeReliefFor } from './relief.mjs';
 import { bakeColorsFor } from './colors.mjs';
 
@@ -62,10 +62,10 @@ for (const id of ids.length ? ids : Object.keys(DINOS)) {
 }
 
 function buildModel(def) {
-  const { file, eyes: eyeMat, eyeBall, relief, scales, colors, pose, inflate = 0, ...place } = def.model;
-  const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)), pose);
+  const { file, eyes: eyeMat, eyeBall, inflate = 0 } = def.model;
+  const glb = loadModel(def.model);
   const P = glb.positions;
-  const { min, max } = placeModel(P, place);
+  const { min, max } = placeModel(P, def.model);
   let I = glb.indices, eyes = def.eyes || [];
   if (eyeMat) {
     ({ indices: I, eyes } = takeEyes(P, I, glb.groups, eyeMat, eyeBall || eyeMat));

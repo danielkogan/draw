@@ -26,7 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { atlasLayout, quadsFromTris, K } from '../paint.js';
 import { decodeMesh } from '../meshfile.js';
 import { decodePng, encodePng, toPng } from './png.mjs';
-import { readGlb, placeModel, groupIs } from './meshsdf.mjs';
+import { loadModel, placeModel, groupIs } from './meshsdf.mjs';
 
 // The darkest a crease may get, so paint never turns black in one.
 const MIN_OCCLUSION = 0.35;
@@ -46,8 +46,8 @@ const LIT = 1.12, CONTRAST = 1.7, DEPTH = 0.006;
 // ({ positions, normals, indices }).
 export function bakeReliefFor(id, def, mesh) {
   const started = performance.now();
-  const { file, eyes: eyeMat, scales, pose } = def.model;
-  const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)), pose);
+  const { file, eyes: eyeMat, scales } = def.model;
+  const glb = loadModel(def.model);
   if (!(glb.normals && glb.uvs)) throw new Error(`${file} lacks the normals or uvs a relief needs`);
   placeModel(glb.positions, def.model, [[glb.normals, 3], ...(glb.tangents ? [[glb.tangents, 4]] : [])]);
 

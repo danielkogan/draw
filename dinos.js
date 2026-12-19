@@ -147,6 +147,57 @@ export const DINOS = {
     cell: 0.02,
   },
 
+  // "Velociraptor" by Tomas Ibar, CC BY 4.0 (see README)
+  velociraptor: {
+    name: 'Velociraptor',
+    credit: { title: 'Velociraptor', url: 'https://sketchfab.com/3d-models/velociraptor-b227da6c817043ab9a249dbbd127db67', author: 'Tomas Ibar', authorUrl: 'https://sketchfab.com/tomasibar' },
+    model: { file: 'models/velociraptor-ti.glb', turn: 90, length: 6, inflate: 0.01, eyes: /^cornea$|^velo_eye/, eyeBall: /^velo_eye/, relief: true, colors: true },
+    cell: 0.021,
+  },
+
+  // "Spinosaurus" by Julian Johnson-Mortimer, CC BY 4.0 (see README)
+  spinosaurus: {
+    name: 'Spinosaurus',
+    credit: { title: 'Spinosaurus', url: 'https://sketchfab.com/3d-models/spinosaurus-4f2332ee93874d59a55fb60ed2873ec2', author: 'Julian Johnson-Mortimer', authorUrl: 'https://sketchfab.com/FreddyFoxFreddy' },
+    model: { file: 'models/spinosaurus-jjm.glb', turn: 90, length: 6.4, inflate: 0.01, relief: true, colors: true },
+    eyes: [[2.643, 1.666, 0.655, 0.048], [2.611, 1.667, 0.868, 0.048]], // over its eyeballs
+    cell: 0.0245,
+  },
+
+  // "Dilophosaurus" by Marcel Schanz, CC BY 4.0 (see README)
+  dilo: {
+    name: 'Dilophosaurus',
+    credit: { title: 'Dilophosaurus', url: 'https://sketchfab.com/3d-models/dilophosaurus-d09b3aa874db4e1cbf29a14797ca351f', author: 'Marcel Schanz', authorUrl: 'https://sketchfab.com/mschanz' },
+    model: { file: 'models/dilophosaurus-ms.glb', turn: -90, length: 7.6, inflate: 0.01, eyes: /^eye/, eyeBall: /^eyeball$/, relief: true, colors: true },
+    cell: 0.0165,
+  },
+
+  // "Therizinosaurus" by Julian Johnson-Mortimer, CC BY 4.0 (see README)
+  therizino: {
+    name: 'Therizinosaurus',
+    credit: { title: 'Therizinosaurus', url: 'https://sketchfab.com/3d-models/therizinosaurus-1fa8b9e2dd4b40c9b8ffcaead0bd8e66', author: 'Julian Johnson-Mortimer', authorUrl: 'https://sketchfab.com/FreddyFoxFreddy' },
+    model: { file: 'models/therizinosaurus-jjm.glb', drop: /^feathers$|^babys|^eyelash/, body: /^meshBase1/, turn: -90, length: 5.6, inflate: 0.01, relief: true, colors: true },
+    eyes: [[2.421, 3.928, -0.008, 0.036], [2.394, 3.93, 0.152, 0.036]], // over its eyeballs
+    cell: 0.0225,
+  },
+
+  // "Dimetrodon" by Jazz Vincent, CC BY 4.0 (see README)
+  dimetrodon: {
+    name: 'Dimetrodon',
+    credit: { title: 'Dimetrodon', url: 'https://sketchfab.com/3d-models/dimetrodon-22bd8154e3c54d1887fec7d275fa4d1f', author: 'Jazz Vincent', authorUrl: 'https://sketchfab.com/JazzVincent' },
+    model: { file: 'models/dimetrodon-jv.glb', turn: 90, length: 5.4, inflate: 0.01, eyes: /_eye$/, relief: true, colors: true },
+    cell: 0.0222,
+  },
+
+  // "styxosaurus snowii" by Julian Johnson-Mortimer, CC BY 4.0 (see README)
+  styxo: {
+    name: 'Styxosaurus',
+    credit: { title: 'styxosaurus snowii', url: 'https://sketchfab.com/3d-models/styxosaurus-snowii-c0ee838a9345458b91ef2cca3ba94542', author: 'Julian Johnson-Mortimer', authorUrl: 'https://sketchfab.com/FreddyFoxFreddy' },
+    model: { file: 'models/styxosaurus-jjm.glb', turn: 90, length: 7.4, sink: -0.05, inflate: 0.01, relief: true, colors: true }, // swims, so it stays off the ground
+    eyes: [[3.528, 1.281, -0.026, 0.034], [3.523, 1.28, 0.067, 0.034]], // over its eyeballs
+    cell: 0.0185,
+  },
+
   parasaur: {
     name: 'Parasaurolophus',
     hidden: true,
