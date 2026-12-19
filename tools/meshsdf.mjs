@@ -7,6 +7,17 @@
 // each point by a vote of rays along x, y and z; a ray that crosses a piece an
 // odd number of times went through a hole and doesn't vote.
 
+import { readFileSync } from 'node:fs';
+
+// Reads the model of a dino (`model` in dinos.js) with its parts that aren't
+// wanted left out: every group that `drop` names (feathers drawn on flat cards,
+// other animals in the scene), and then every loose piece that doesn't touch a
+// group that `body` names (the claws of those other animals).
+export function loadModel({ file, pose, drop, body }) {
+  const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)), pose);
+  return drop || body ? dropParts(glb, drop, body) : glb;
+}
+
 // ---------- GLB reading ----------
 
 const COMPONENTS = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
@@ -270,6 +281,43 @@ export function takeEyes(P, I, groups, eyes, ball) {
     }
   }
   return { indices: new Uint32Array(keep), eyes: out };
+}
+
+// The model without the parts that `drop` and `body` rule out (see loadModel),
+// and without their vertices, as those would count for its size.
+function dropParts(glb, drop, body) {
+  const P = glb.positions, tris = [], groups = [];
+  const kept = glb.groups.filter((gr) => !(drop && groupIs(gr, drop)));
+  let touches = () => true;
+  if (body) {
+    const { min, max } = box(P), reach = (max[0] - min[0] + max[1] - min[1] + max[2] - min[2]) * 0.004;
+    const key = (x, y, z) => `${x},${y},${z}`, cell = (v, a) => Math.floor(P[3 * v + a] / reach);
+    const near = new Set();
+    for (const gr of kept) {
+      if (!groupIs(gr, body)) continue;
+      for (const v of glb.indices.subarray(3 * gr.first, 3 * (gr.first + gr.count)))
+        near.add(key(cell(v, 0), cell(v, 1), cell(v, 2)));
+    }
+    touches = (v) => {
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++)
+        if (near.has(key(cell(v, 0) + i, cell(v, 1) + j, cell(v, 2) + k))) return true;
+      return false;
+    };
+  }
+  for (const gr of kept) {
+    const I = glb.indices.subarray(3 * gr.first, 3 * (gr.first + gr.count)), first = tris.length / 3;
+    if (body && !groupIs(gr, body)) {
+      for (const piece of pieces(P, I))
+        if (piece.some((t) => touches(I[3 * t]))) for (const t of piece) tris.push(I[3 * t], I[3 * t + 1], I[3 * t + 2]);
+    } else for (const v of I) tris.push(v);
+    groups.push({ ...gr, first, count: tris.length / 3 - first });
+  }
+  const used = [...new Set(tris)], at = new Map(used.map((v, i) => [v, i]));
+  const take = (A, n) => A && Float64Array.from({ length: used.length * n }, (_, i) => A[n * used[Math.floor(i / n)] + (i % n)]);
+  return {
+    ...glb, groups, indices: Uint32Array.from(tris, (v) => at.get(v)), positions: take(P, 3),
+    normals: take(glb.normals, 3), tangents: take(glb.tangents, 4), uvs: take(glb.uvs, 2),
+  };
 }
 
 // ---------- distance field ----------

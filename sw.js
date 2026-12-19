@@ -1,8 +1,8 @@
 // Caches the app so it works offline once installed to the home screen.
-const CACHE = 'dino-v12';
-const DINOS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'ptera', 'pachy', 'carno']; // dinos not hidden in dinos.js
-const RELIEFS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'ptera', 'pachy', 'carno']; // dinos with relief: true in dinos.js
-const COLORS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'ptera', 'pachy', 'carno']; // dinos with colors: true in dinos.js
+const CACHE = 'dino-v13';
+const DINOS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'ptera', 'pachy', 'carno', 'velociraptor', 'spinosaurus', 'dilo', 'therizino', 'dimetrodon', 'styxo']; // dinos not hidden in dinos.js
+const RELIEFS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'ptera', 'pachy', 'carno', 'velociraptor', 'spinosaurus', 'dilo', 'therizino', 'dimetrodon', 'styxo']; // dinos with relief: true in dinos.js
+const COLORS = ['trex', 'brachio', 'trike', 'stego', 'ankylo', 'ptera', 'pachy', 'carno', 'velociraptor', 'spinosaurus', 'dilo', 'therizino', 'dimetrodon', 'styxo']; // dinos with colors: true in dinos.js
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'dinos.js', 'grid.js', 'meshfile.js', 'paint.js', 'skin.js', 'worker.js', 'icon.png',
   'manifest.json', 'vendor/three.module.js', 'vendor/controls/OrbitControls.js',

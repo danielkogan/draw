@@ -299,7 +299,11 @@ function freeArea() {
   const w = window.innerWidth, h = window.innerHeight;
   const y0 = document.getElementById('dinos').getBoundingClientRect().bottom + 12;
   const y1 = document.getElementById('bench').getBoundingClientRect().top;
-  return { x0: 16, x1: w - 16, y0, y1: Math.max(y1, y0 + 80), w, h };
+  // where there is room, long dinos also stay clear of the column of buttons on
+  // the right (and as far from the left, to stay in the middle)
+  const buttons = document.getElementById('actions').getBoundingClientRect();
+  const side = w > 740 && buttons.bottom > y0 ? w - buttons.left + 8 : 16;
+  return { x0: side, x1: w - side, y0, y1: Math.max(y1, y0 + 80), w, h };
 }
 
 function fitCamera(box) {

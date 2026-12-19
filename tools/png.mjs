@@ -1,5 +1,5 @@
-// Just enough PNG for the bake: reading 8-bit images without interlacing, and
-// writing 8-bit RGB.
+// Just enough PNG for the bake: reading images of up to 8 bits without
+// interlacing, and writing 8-bit RGB.
 
 import { inflateSync, deflateSync, crc32 } from 'node:zlib';
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -13,29 +13,32 @@ const CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }; // gray, rgb, palette, gray+a
 export function decodePng(bytes) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint32(0) !== 0x89504e47) throw new Error('only PNG textures are supported');
-  let off = 8, width = 0, height = 0, channels = 0, palette = null;
+  let off = 8, width = 0, height = 0, channels = 0, depth = 8, palette = null;
   const idat = [];
   while (off < bytes.length) {
     const len = dv.getUint32(off), type = String.fromCharCode(...bytes.subarray(off + 4, off + 8));
     const body = bytes.subarray(off + 8, off + 8 + len);
     if (type === 'IHDR') {
       width = dv.getUint32(off + 8); height = dv.getUint32(off + 12);
-      const depth = body[8], color = body[9], interlace = body[12];
+      const color = body[9], interlace = body[12];
+      depth = body[8];
       channels = CHANNELS[color];
-      if (depth !== 8 || !channels || interlace) throw new Error(`unsupported PNG (depth ${depth}, color ${color}, interlace ${interlace})`);
+      if (depth > 8 || !channels || interlace) throw new Error(`unsupported PNG (depth ${depth}, color ${color}, interlace ${interlace})`);
     } else if (type === 'PLTE') palette = body;
     else if (type === 'IDAT') idat.push(body);
     else if (type === 'IEND') break;
     off += 12 + len;
   }
   const raw = inflateSync(Buffer.concat(idat));
-  const stride = width * channels, data = new Uint8Array(height * stride);
+  // below 8 bits several pixels share a byte, and a byte is filtered with the one before it
+  const stride = Math.ceil((width * channels * depth) / 8), step = Math.max(1, (channels * depth) >> 3);
+  let data = new Uint8Array(height * stride);
   for (let y = 0; y < height; y++) {
     const f = raw[y * (stride + 1)], src = y * (stride + 1) + 1, dst = y * stride;
     for (let x = 0; x < stride; x++) {
-      const a = x >= channels ? data[dst + x - channels] : 0;
+      const a = x >= step ? data[dst + x - step] : 0;
       const b = y ? data[dst - stride + x] : 0;
-      const c = y && x >= channels ? data[dst - stride + x - channels] : 0;
+      const c = y && x >= step ? data[dst - stride + x - step] : 0;
       let p = 0;
       if (f === 1) p = a;
       else if (f === 2) p = b;
@@ -46,6 +49,13 @@ export function decodePng(bytes) {
       }
       data[dst + x] = (raw[src + x] + p) & 255;
     }
+  }
+  if (depth < 8) {
+    const mask = (1 << depth) - 1, scale = palette ? 1 : 255 / mask, wide = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++)
+        wide[y * width + x] = ((data[y * stride + ((x * depth) >> 3)] >> (8 - depth - ((x * depth) & 7))) & mask) * scale;
+    data = wide;
   }
   if (palette && channels === 1) {
     const rgb = new Uint8Array(width * height * 3);

@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { atlasLayout, quadsFromTris, K, WT } from '../paint.js';
 import { decodeMesh } from '../meshfile.js';
 import { decodePng, encodePng, toPng } from './png.mjs';
-import { readGlb, placeModel, groupIs } from './meshsdf.mjs';
+import { loadModel, placeModel, groupIs } from './meshsdf.mjs';
 import { nearestOn, sample, fillAround, colorAt, frame, TAP } from './relief.mjs';
 
 // What texels outside the dino (the padding at the end of the atlas) get.
@@ -27,8 +27,8 @@ const PAD = [251, 250, 247];
 // ({ positions, normals, indices }).
 export function bakeColorsFor(id, def, mesh) {
   const t = performance.now();
-  const { file, eyes: eyeMat, pose } = def.model;
-  const glb = readGlb(readFileSync(new URL(`../${file}`, import.meta.url)), pose);
+  const { file, eyes: eyeMat } = def.model;
+  const glb = loadModel(def.model);
   if (!(glb.normals && glb.uvs)) throw new Error(`${file} lacks the normals or uvs the colors need`);
   placeModel(glb.positions, def.model, [[glb.normals, 3]]);
 
