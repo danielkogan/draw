@@ -83,6 +83,7 @@ function leg(pts, kHip, kJoint) {
 
 // ---------- Dinosaurs ----------
 
+// `hidden: true` keeps a dino out of the app's list; its mesh and saved paintings stay.
 export const DINOS = {
   // "Tyrannosaurus rex – Animated" by Animal Animator, CC BY 4.0 (see README)
   trex: {
@@ -148,6 +149,7 @@ export const DINOS = {
 
   parasaur: {
     name: 'Parasaurolophus',
+    hidden: true,
     bounds: [[-3.6, -0.1, -1.0], [2.6, 3.6, 1.0]],
     eyes: [[1.72, 2.82, 0.05]],
     parts: () => [
@@ -166,6 +168,7 @@ export const DINOS = {
 
   spino: {
     name: 'Spinosaurus',
+    hidden: true,
     bounds: [[-4.2, -0.1, -1.0], [3.1, 3.8, 1.0]],
     eyes: [[1.95, 2.25, 0.05]],
     parts: () => [
@@ -184,6 +187,7 @@ export const DINOS = {
 
   raptor: {
     name: 'Velociraptor',
+    hidden: true,
     bounds: [[-3.2, -0.1, -0.7], [2.0, 2.0, 0.7]],
     eyes: [[1.35, 1.6, 0.04]],
     parts: () => [

@@ -507,6 +507,7 @@ async function loadPaint(entry, remap) {
 
 const dinosNav = document.getElementById('dinos');
 for (const [id, def] of Object.entries(DINOS)) {
+  if (def.hidden) continue;
   const b = document.createElement('button');
   b.textContent = def.name;
   b.dataset.id = id;
@@ -733,4 +734,4 @@ renderer.setAnimationLoop((now) => {
 
 let last;
 try { last = localStorage.getItem(STORE_KEY + 'last'); } catch {}
-selectDino(DINOS[last] ? last : 'trex');
+selectDino(DINOS[last] && !DINOS[last].hidden ? last : 'trex');
